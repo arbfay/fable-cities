@@ -51,6 +51,10 @@ function estimateCapacity(b, cls) {
 
 // weekly taxable base per capita / per job, in ¤ (at a 10 % rate → ¤1.7 per resident per week)
 const TAX_BASE = { residential: 19.1, commercial: 45.5, industrial: 38.1, office: 57.7 };
+// a building's taxable base grows 5 % per level above 1 (level 5 → +20 %): better-off households,
+// more productive businesses — and the one level-up reward that industry gets whatever its job count
+export const LEVEL_TAX_BONUS = 0.05;
+const levelTaxFactor = (level) => 1 + LEVEL_TAX_BONUS * (Math.max(1, Math.min(5, level || 1)) - 1);
 // road maintenance per metre per week
 const ROAD_COST = { local: 0.30, avenue: 0.64, highway: 1.01, path: 0.07, default: 0.30 };
 const ADMIN_COST = 550; // city hall & administration per week
@@ -170,6 +174,9 @@ export class Economy {
     let resCap = 0, pop = 0, households = 0;
     let settledCap = 0, settledPop = 0; // only homes older than SETTLE_HOURS count towards vacancy
     const jobs = { commercial: 0, industrial: 0, office: 0, services: svc.totalWorkers() };
+    // the same totals weighted by each building's level tax factor (see LEVEL_TAX_BONUS)
+    let taxPop = 0;
+    const taxJobs = { commercial: 0, industrial: 0, office: 0 };
     const pollutionSources = [];
     const seenTag = this.hourCount;
     const sumCov = this._sumCov; sumCov.fill(0);
@@ -241,6 +248,7 @@ export class Economy {
           }
         }
         pop += st.occ;
+        taxPop += st.occ * levelTaxFactor(b.level);
         households += st.hh;
         if (seenTag - st.since >= SETTLE_HOURS) { settledCap += cap; settledPop += st.occ; }
         const w = st.occ;
@@ -256,6 +264,7 @@ export class Economy {
         const cap = Number.isFinite(b.jobs) && b.jobs > 0 ? b.jobs : estimateCapacity(b, cls);
         st.cap = cap;
         jobs[cls] += cap;
+        taxJobs[cls] += cap * levelTaxFactor(b.level);
         if (cls === 'industrial') pollutionSources.push(b);
       }
     }
@@ -274,6 +283,14 @@ export class Economy {
     e.residentialCapacity = resCap;
     e.jobs = totalJobs;
     e.jobsByClass = jobs;
+    // average level tax factor per class (1 = everything at level 1)
+    const avgFactor = (weighted, plain) => (plain > 0 ? weighted / plain : 1);
+    e.levelTaxFactor = {
+      residential: avgFactor(taxPop, pop),
+      commercial: avgFactor(taxJobs.commercial, jobs.commercial),
+      industrial: avgFactor(taxJobs.industrial, jobs.industrial),
+      office: avgFactor(taxJobs.office, jobs.office),
+    };
     e.workers = Math.round(workers);
     e.employed = Math.round(employed);
     e.unemployment = workers > 1 ? clamp01(1 - employed / workers) : 0;
@@ -424,13 +441,15 @@ export class Economy {
     const tr = e.taxRate;
     const jb = e.jobsByClass;
     const fill = e.jobFill || 0;
+    const lf = e.levelTaxFactor || {};
+    const lvl = (k) => (Number.isFinite(lf[k]) ? lf[k] : 1);
     // high taxes shrink the taxable base a little (evasion / businesses leaving)
     const elasticity = (r) => 1 - clamp01((r - 0.12) / 0.18) * 0.45;
     this._taxes = {
-      residential: e.population * TAX_BASE.residential * tr.residential * elasticity(tr.residential),
-      commercial: jb.commercial * fill * TAX_BASE.commercial * tr.commercial * elasticity(tr.commercial),
-      industrial: jb.industrial * fill * TAX_BASE.industrial * tr.industrial * elasticity(tr.industrial),
-      office: jb.office * fill * TAX_BASE.office * tr.office * elasticity(tr.office),
+      residential: e.population * lvl('residential') * TAX_BASE.residential * tr.residential * elasticity(tr.residential),
+      commercial: jb.commercial * fill * lvl('commercial') * TAX_BASE.commercial * tr.commercial * elasticity(tr.commercial),
+      industrial: jb.industrial * fill * lvl('industrial') * TAX_BASE.industrial * tr.industrial * elasticity(tr.industrial),
+      office: jb.office * fill * lvl('office') * TAX_BASE.office * tr.office * elasticity(tr.office),
     };
     let roadCost = 0;
     const segs = this.world.roads.segments;
