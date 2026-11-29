@@ -90,11 +90,11 @@ export function createTopBar(hud) {
   tooltip.attach(clockEl, () => ({ icon: 'clock', title: `${fmtClock(world.time.hour)} · ${dayPhase(world.time.hour)}`, desc: `One in-game hour passes every ${world.time.secondsPerHour} s at 1×. Drag the time-of-day slider in Settings to stage a screenshot.`, rows: [{ k: 'Night factor', v: `${Math.round((world.env.nightFactor || 0) * 100)} %` }], progress: (((world.time.hour % 24) + 24) % 24) / 24 }));
 
   // Speed: four unlabelled glyphs read as decoration, so every button carries its multiplier as text
-  // ("Pause · 1× · 2× · 4×") and the group is captioned. A visitor can see at a glance that time runs.
+  // ("Pause · 1× · 4× · 8×") and the group is captioned. A visitor can see at a glance that time runs.
   const speedBtns = [];
   const speedLabels = [];
   const speedDefs = [[0, 'pause', 'Pause', 'Space'], [1, 'play', 'Normal speed', '1'], [2, 'fast2', 'Fast', '2'], [3, 'fast3', 'Fastest', '3']];
-  const multipliers = () => (world.simulation && world.simulation.api && world.simulation.api.speedMultipliers) || [0, 1, 2, 4];
+  const multipliers = () => (world.simulation && world.simulation.api && world.simulation.api.speedMultipliers) || [0, 1, 4, 8];
   const speedEl = h('div.fc-speed', { role: 'group', 'aria-label': 'Simulation speed' });
   for (const [s, ic, label, key] of speedDefs) {
     const lab = h('span.fc-speed-label', s === 0 ? 'Pause' : `${multipliers()[s]}×`);
@@ -104,7 +104,7 @@ export function createTopBar(hud) {
     speedLabels.push(lab);
     speedEl.appendChild(b);
   }
-  /** The simulation module may publish different multipliers than the default [0,1,2,4]. */
+  /** The simulation module may publish different multipliers than the default [0,1,4,8]. */
   function refreshSpeedLabels() {
     const m = multipliers();
     for (let s = 1; s < speedLabels.length; s++) setText(speedLabels[s], `${m[s]}×`);

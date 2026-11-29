@@ -5,7 +5,8 @@
  * one frame (dt spikes, low frame rates) are carried over to the next frames so the economy's
  * hourly bookkeeping never drifts from world.time.
  */
-export const SPEED_MULTIPLIER = [0, 1, 2, 4];
+/** Speed steps: pause · 1× · 4× · 8× (at 8× a game hour passes in 2.5 real seconds). */
+export const SPEED_MULTIPLIER = [0, 1, 4, 8];
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

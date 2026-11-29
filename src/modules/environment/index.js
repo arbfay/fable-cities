@@ -594,7 +594,8 @@ function computeFrame(dt, elapsed, force) {
   if (weather.name !== S.lastWeatherName) { S.lastWeatherName = weather.name; S.probeDirtyUntil = elapsed + 14; }
   const twilight = Math.abs(sunAltDeg) < 12;
   const transitioning = elapsed < S.probeDirtyUntil;
-  const interval = transitioning ? 0.5 : (twilight || time.speed > 1 ? 0.8 : 2.0);
+  // the sky moves 8× as fast at the top speed: refresh often enough that reflections don't visibly step
+  const interval = transitioning || time.speed >= 3 ? 0.5 : (twilight || time.speed > 1 ? 0.8 : 2.0);
   if (jumped || elapsed - probe.lastRefresh >= interval) {
     // IBL weight: lower through golden hour so the hemisphere's blue skylight rules the shadows (the probe's
     // orange horizon band would otherwise wash them beige); full at night (moon / airglow reflections)

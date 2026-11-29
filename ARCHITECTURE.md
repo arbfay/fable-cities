@@ -61,7 +61,7 @@ A module that throws at import/init is isolated (recorded in `window.__game.modu
 
 | `world.…` | written by | contents |
 |---|---|---|
-| `time` | simulation | `hour, minute, day, weekday (0=Mon), month, year, totalDays, speed (step 0-3 → multipliers [0,1,2,4] in simulation.api.speedMultipliers), paused, secondsPerHour` — simulation advances the clock every frame and emits `time:tick`, `sim:tick` once per game minute |
+| `time` | simulation | `hour, minute, day, weekday (0=Mon), month, year, totalDays, speed (step 0-3 → multipliers [0,1,4,8] in simulation.api.speedMultipliers), paused, secondsPerHour` — simulation advances the clock every frame and emits `time:tick`, `sim:tick` once per game minute |
 | `terrain` | terrain | `ready, size, waterLevel, getHeight(x,z), getNormal(x,z,out), isWater(x,z), raycast(ray,outVec3)→bool, api:{ heightmap, biome(x,z), flatten(cx,cz,w,d,y)? }` — emit `terrain:ready` |
 | `roads` | roads | `version, nodes:Map, segments:Map, api` (see §5) — emit `roads:changed` after every mutation |
 | `zones` | zoning | `version, lots:[], api` (see §5) — emit `zones:changed` |
