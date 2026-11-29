@@ -12,6 +12,7 @@
  *   ?debug=1       verbose logging
  *   ?menu=0        skip the start screen (implied by ?demo=, ?showcase= or ?headless=)
  *   ?showcase=roads  run src/modules/<name>/showcase.js after init (implies demo=0 unless demo=1 given)
+ *   ?load=<id>     load a save game by id (skips the start screen; the seed comes from the save)
  */
 export class Config {
   constructor(search = typeof window !== 'undefined' ? window.location.search : '') {
@@ -20,7 +21,8 @@ export class Config {
     this.menuParam = p.get('menu');
     this.showcase = p.get('showcase') ? p.get('showcase').split(',').map((s) => s.trim()).filter(Boolean) : null;
     // demo city is on by default, except when a module showcase is requested explicitly
-    this.demo = p.has('demo') ? p.get('demo') !== '0' : !this.showcase;
+    this.load = p.get('load') || null;
+    this.demo = p.has('demo') ? p.get('demo') !== '0' : !this.showcase && !this.load;
     this.seed = int(p.get('seed'), 1337);
     this.time = float(p.get('time'), 14.0);
     this.cam = p.get('cam') || 'city';
@@ -37,7 +39,7 @@ export class Config {
      */
     this.menu = this.menuParam != null
       ? this.menuParam !== '0'
-      : (!p.has('demo') && !this.showcase && !this.headless);
+      : (!p.has('demo') && !this.showcase && !this.headless && !this.load);
     this.debug = p.get('debug') === '1';
     this.timeScale = float(p.get('timescale'), 1);
   }

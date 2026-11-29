@@ -406,6 +406,59 @@ export class Economy {
   }
 
   /**
+   * Save games. `lotKeyOf(buildingId)` maps a building to its lot's geometry key, because building ids
+   * change on reload. Saves the city figures, the weekly budget in progress and who lives where.
+   */
+  serialize(lotKeyOf) {
+    const e = this.world.economy;
+    const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+    const occupancy = [];
+    for (const [id, st] of this._occ) {
+      if (st.cls !== 'residential' || !(st.hh > 0)) continue;
+      const key = lotKeyOf(id);
+      if (key) occupancy.push([key, Math.round(st.occ * 100) / 100, st.hh, st.since]);
+    }
+    return {
+      city: pick(e, ['money', 'cityName', 'taxRate', 'happiness', 'education', 'pollution', 'congestion', 'landValue', 'demand', 'population', 'households']),
+      internal: {
+        period: this._period, weekKey: this._weekKey, weekStart: this._weekStart, lastReport: this._lastReport, prevReport: this._prevReport,
+        demandTarget: this._demandTarget, happinessTarget: this._happinessTarget, hourCount: this.hourCount, minuteInHour: this._minuteInHour,
+        newCityBonus: this._newCityBonus,
+      },
+      occupancy,
+    };
+  }
+
+  /** Restore after buildings are back. `buildingOfLot(key)` → the new building record or null. */
+  restore(data, buildingOfLot) {
+    if (!data) return;
+    const e = this.world.economy;
+    Object.assign(e, JSON.parse(JSON.stringify(data.city || {})));
+    const i = data.internal || {};
+    if (i.period) this._period = i.period;
+    this._weekKey = i.weekKey ?? this._weekKey;
+    this._weekStart = i.weekStart ?? this._weekStart;
+    this._lastReport = i.lastReport ?? null;
+    this._prevReport = i.prevReport ?? null;
+    if (i.demandTarget) this._demandTarget = i.demandTarget;
+    if (Number.isFinite(i.happinessTarget)) this._happinessTarget = i.happinessTarget;
+    if (Number.isFinite(i.hourCount)) this.hourCount = i.hourCount;
+    if (Number.isFinite(i.minuteInHour)) this._minuteInHour = i.minuteInHour;
+    if (Number.isFinite(i.newCityBonus)) this._newCityBonus = i.newCityBonus;
+    e.budget = this._lastReport || e.budget;
+    this._occ = new Map();
+    for (const [key, occ, hh, since] of data.occupancy || []) {
+      const b = buildingOfLot(key);
+      if (!b) continue;
+      this._occ.set(b.id, { occ, hh, homes: 0, cls: 'residential', cap: 0, cov: new Float32Array(SERVICE_IDS.length), covVersion: -1, seen: this.hourCount, since, x: b.x, z: b.z });
+    }
+    this._lastBuildingsVersion = -1;
+    this._lastServicesVersion = -1;
+    this._lv = null;
+    this.recomputeRates();
+  }
+
+  /**
    * Land value 0..1 at one spot: city happiness, the police / health / education coverage there and
    * industry within 120 m. Same weights as the city-wide `economy.landValue`. Until someone lives in
    * the city that value is still its seed, so this returns it unchanged.

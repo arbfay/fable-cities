@@ -131,6 +131,36 @@ export async function init(ctx) {
       const changed = grid.paintRect(x0, z0, x1, z1, zoneType);
       return afterPaint(changed, 'paint');
     },
+    /**
+     * Save games: painted world cells as row runs [cz, cx, count, typeIndex]. Restore after the roads:
+     * the grid rebuilds its cells from the road network and takes each cell's type from this map, and
+     * lots (with their geometry keys) come out the same as before.
+     */
+    serialize() {
+      grid.ensure();
+      const keys = [...grid.paint.keys()].sort((a, b) => a - b);
+      const runs = [];
+      let run = null;
+      for (const k of keys) {
+        const cz = Math.floor(k / 65536), cx = k - cz * 65536, t = grid.paint.get(k);
+        if (run && run[0] === cz && run[1] + run[2] === cx && run[3] === t) run[2]++;
+        else { run = [cz, cx, 1, t]; runs.push(run); }
+      }
+      return { runs };
+    },
+    restore(data) {
+      grid.paint.clear();
+      for (const [cz, cx, n, t] of (data && data.runs) || []) for (let i = 0; i < n; i++) grid.paint.set(grid.key(cx + i, cz), t);
+      grid.dirty = true;
+      grid.ensure();
+      overlay.rebuildGeometry();
+      overlay.updatePaint(null);
+      if (ground) ground.markDirty();
+      ctxRef.world.zones.lots = grid.lots;
+      refreshSelection();
+      emitChanged([], 'restore');
+      return grid.lots.length;
+    },
     lotsFor(zoneType) {
       grid.ensure();
       if (grid.dirty === false && ctx.world.zones.lots !== grid.lots) ctx.world.zones.lots = grid.lots;

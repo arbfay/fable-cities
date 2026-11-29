@@ -13,6 +13,7 @@ import { TerrainChunks } from './TerrainChunks.js';
 import { Water } from './Water.js';
 import { Vegetation } from './Vegetation.js';
 import { clamp, smoothstep, lerp } from '../../shared/math.js';
+import { encodeEdits, applyEdits } from './edits.js';
 
 export const name = 'terrain';
 
@@ -34,6 +35,8 @@ export async function init(ctx) {
 
   // --- heightmap & shared ground rules ---
   const hm = new Heightmap({ size: world.size, spacing: 2, seed: world.seed }).generate();
+  // the untouched seed terrain: save games store only the edits made on top of it
+  const pristine = hm.data.slice();
   const half = hm.half;
   const ground = makeGroundControl(hm, world.seed);
   const { controlAt, forestMask } = ground;
@@ -188,6 +191,22 @@ export async function init(ctx) {
 
   terrain.api = {
     heightmap: hm,
+    /** Save games: edits since generation (quantised to 2 cm) → compact object, or null. Async. */
+    serializeEdits: () => encodeEdits(hm.data, pristine, hm.N, 0.02, hm.waterLevel),
+    /** Re-apply saved edits on the freshly generated terrain (call before anything is built). Async. */
+    restoreEdits: async (edits) => {
+      const r = await applyEdits(edits, hm.data, pristine, hm.N);
+      if (!r) return false;
+      hm.minH = Math.min(hm.minH, r.minH); hm.maxH = Math.max(hm.maxH, r.maxH);
+      hm.version++;
+      // re-mesh / re-snap in tiles so the work spreads over a few frames
+      const T = 64, sp = hm.spacing, half = hm.half;
+      for (let j = r.j0; j <= r.j1; j += T) for (let i = r.i0; i <= r.i1; i += T) {
+        const t = { i0: i, i1: Math.min(r.i1, i + T - 1), j0: j, j1: Math.min(r.j1, j + T - 1) };
+        pushDirty(t, -half + t.i0 * sp - sp, -half + t.j0 * sp - sp, -half + t.i1 * sp + sp, -half + t.j1 * sp + sp);
+      }
+      return true;
+    },
     /** Slope 0 (flat) … 1 (vertical) */
     slope: (x, z) => hm.getSlope(x, z),
     /** Biome label at a point: water | wetland | beach | rock | forest | meadow | grass */

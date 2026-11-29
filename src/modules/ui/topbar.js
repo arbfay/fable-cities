@@ -158,11 +158,31 @@ export function createTopBar(hud) {
   const bellBtn = h('button.fc-ibtn.fc-bell', { 'aria-label': 'Notifications', onClick: () => hud.toasts.centre.toggle() }, svg(icon('bell')), bellBadge);
   tooltip.attach(bellBtn, () => ({ icon: 'bell', title: 'Notifications', key: 'N', desc: hud.toasts.unread ? `${hud.toasts.unread} unread. Milestones, budget reports and warnings collect here.` : 'Milestones, budget reports and warnings collect here.' }));
   hud.toasts.onChange(({ unread }) => { setText(bellBadge, unread > 9 ? '9+' : String(unread)); setClass(bellBtn, 'has-unread', unread > 0); });
+  // save: one slot per city (localStorage), see modules/save
+  const saveApi = () => (world.save && world.save.api) || null;
+  const saveBtn = h('button.fc-ibtn.fc-save', { 'aria-label': 'Save city', onClick: () => { const a = saveApi(); if (a) a.save(); } }, svg(icon('save')));
+  const ago = (iso) => {
+    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(iso).toLocaleDateString();
+  };
+  tooltip.attach(saveBtn, () => {
+    const a = saveApi();
+    const list = a ? a.list() : [];
+    const mine = a ? list.find((m) => m.id === a.cityId) : null;
+    const auto = list.find((m) => m.id === 'autosave' && a && m.cityId === a.cityId);
+    const rows = [];
+    if (mine) rows.push({ k: 'Last saved', v: ago(mine.savedAt) });
+    if (auto) rows.push({ k: 'Autosave', v: ago(auto.savedAt) });
+    rows.push({ k: 'Saved cities', v: `${list.filter((m) => m.kind !== 'auto').length} / ${a ? a.maxSaves : 10}` });
+    return { icon: 'save', title: 'Save city', key: 'Ctrl+S', desc: 'Saves this city in your browser. It also autosaves every 7 game days and when you leave the page. Load saves from the start screen.', rows };
+  });
+  const flashSave = () => { saveBtn.classList.add('is-on'); setTimeout(() => saveBtn.classList.remove('is-on'), 900); };
+  events.on('save:saved', flashSave);
   const settingsBtn = h('button.fc-ibtn', { 'aria-label': 'Settings', onClick: () => hud.settings.toggle() }, svg(icon('settings')));
   tooltip.attach(settingsBtn, { icon: 'settings', title: 'Settings', key: 'O', desc: 'Graphics quality, weather, time of day and interface options.' });
   const keysBtn = h('button.fc-ibtn', { 'aria-label': 'Keyboard shortcuts', onClick: () => hud.shortcuts.toggle() }, svg(icon('keyboard')));
   tooltip.attach(keysBtn, { icon: 'keyboard', title: 'Keyboard shortcuts', key: '?', desc: 'Everything you can do without touching the mouse.' });
-  const right = h('div.fc-panel.fc-top-right', moneyEl, h('div.fc-divider'), popEl, h('div.fc-divider'), happyEl, h('div.fc-divider'), bellBtn, settingsBtn, keysBtn);
+  const right = h('div.fc-panel.fc-top-right', moneyEl, h('div.fc-divider'), popEl, h('div.fc-divider'), happyEl, h('div.fc-divider'), saveBtn, bellBtn, settingsBtn, keysBtn);
 
   const el = h('div.fc-top', left, center, right);
   hud.root.appendChild(el);
@@ -233,5 +253,5 @@ export function createTopBar(hud) {
   refreshStats();
   refreshSpeedLabels();
   refreshTime();
-  return { el, refreshStats, refreshTime, refreshSpeedLabels, cityName, settingsBtn, keysBtn, bellBtn, speedEl, speedBtns };
+  return { el, refreshStats, refreshTime, refreshSpeedLabels, cityName, settingsBtn, keysBtn, bellBtn, saveBtn, flashSave, speedEl, speedBtns };
 }

@@ -37,6 +37,15 @@ export class Milestones {
     this._update();
   }
 
+  serialize() { return { index: this.index, reached: this.reached.slice(), hadResidents: this._hadResidents }; }
+  restore(d) {
+    if (!d) return;
+    this.index = Number.isFinite(d.index) ? d.index : -1;
+    this.reached = Array.isArray(d.reached) ? d.reached.slice() : [];
+    this._hadResidents = !!d.hadResidents;
+    this._update();
+  }
+
   _update() {
     const e = this.world.economy;
     const next = MILESTONES[this.index + 1] || null;

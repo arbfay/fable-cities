@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { ROAD_TYPES, BED, surfaceOffset, bedDrop } from './RoadTypes.js';
-import { makeCurvePieces, anchorIndices, segSegIntersect, closestOnPolyline, headingOf, wrapPi } from './curves.js';
+import { RoadCurve, makeCurvePieces, anchorIndices, segSegIntersect, closestOnPolyline, headingOf, wrapPi } from './curves.js';
 import { computeJunction } from './Junctions.js';
 import { hash2, hashString, makeRng } from '../../shared/random.js';
 
@@ -110,8 +110,8 @@ export class RoadNetwork {
     return this.heightAt(seg, s) + surfaceOffset(ROAD_TYPES[seg.type], lat);
   }
 
-  _createNode(x, z) {
-    const id = 'n' + this._nextNode++;
+  _createNode(x, z, forcedId = null) {
+    const id = forcedId || 'n' + this._nextNode++;
     const node = { id, x, y: this.terrainY(x, z), z, segments: [], junction: null };
     this.nodes.set(id, node);
     this._touchedNodes.add(id);
@@ -242,8 +242,8 @@ export class RoadNetwork {
     seg.points = pts;
   }
 
-  _addSegment(nodeA, nodeB, type, curve) {
-    const id = 's' + this._nextSeg++;
+  _addSegment(nodeA, nodeB, type, curve, forcedId = null) {
+    const id = forcedId || 's' + this._nextSeg++;
     const length = curve.getLength();
     const seg = {
       id, a: nodeA.id, b: nodeB.id, type: type.id, width: type.width, length, curve,
@@ -448,6 +448,86 @@ export class RoadNetwork {
     this._removeSegmentInternal(seg);
     this._finishMutation();
     return true;
+  }
+
+  /**
+   * Save-game snapshot: nodes, segments, their curves (base curves shared by several segments are
+   * stored once) and the exact vertical profile — junction heights and pad gradients, each segment's
+   * natural and padded height profile (mm, delta-coded). Restoring puts all of it back verbatim and does
+   * NOT re-grade the terrain: the save restores the graded terrain itself (terrain edits). Recomputing
+   * heights from already-graded ground would sink every road by its bed depth on each load.
+   */
+  serialize() {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    const mm = (arr) => { const out = []; let prev = 0; for (const v of arr) { const m = Math.round(v * 1000); out.push(m - prev); prev = m; } return out; };
+    const bases = new Map();
+    const baseIndex = (c) => { if (!bases.has(c)) bases.set(c, { i: bases.size, json: c.toJSON() }); return bases.get(c).i; };
+    const segments = [];
+    for (const s of this.segments.values()) {
+      const c = s.curve;
+      const raw = s.rawHeights || s.heights, h = s.heights;
+      let pad = 0;
+      if (h && raw && h !== raw) { const d = Array.from(h, (v, i) => Math.round(v * 1000) - Math.round(raw[i] * 1000)); if (d.some((x) => x !== 0)) pad = d; }
+      const curve = c && c.isRoadCurve ? [baseIndex(c.base), c.u0, c.u1] : [baseIndex(c), 0, 1];
+      segments.push([s.id, s.a, s.b, s.type, ...curve, raw ? mm(raw) : 0, pad]);
+    }
+    return {
+      nextNode: this._nextNode, nextSeg: this._nextSeg,
+      nodes: [...this.nodes.values()].map((n) => [n.id, r(n.x), r(n.z), r(n.y), n.grad ? r(n.grad.gx * 1000) / 1000 : null, n.grad ? r(n.grad.gz * 1000) / 1000 : null]),
+      curves: [...bases.values()].map((b) => b.json),
+      segments,
+    };
+  }
+
+  restore(data) {
+    if (!data) return;
+    if (this.segments.size) this.clear();
+    this._beginMutation();
+    for (const [id, x, z, y, gx, gz] of data.nodes || []) {
+      const node = this._createNode(x, z, id);
+      if (Number.isFinite(y)) node.y = y;
+      node.grad = Number.isFinite(gx) && Number.isFinite(gz) ? { gx, gz } : null;
+    }
+    const bases = (data.curves || []).map((json) => {
+      const C = THREE[json.type];
+      if (!C) throw new Error(`[roads] unknown curve type "${json.type}" in save`);
+      const base = new C().fromJSON(json);
+      base.updateArcLengths();
+      return base;
+    });
+    const unmm = (d) => { const out = new Float32Array(d.length); let acc = 0; for (let i = 0; i < d.length; i++) { acc += d[i]; out[i] = acc / 1000; } return out; };
+    const segs = [];
+    for (const [id, a, b, typeId, bi, u0, u1, raw, pad] of data.segments || []) {
+      const na = this.nodes.get(a), nb = this.nodes.get(b), type = ROAD_TYPES[typeId], base = bases[bi];
+      if (!na || !nb || !type || !base) { console.warn('[roads] skipped a broken segment in save', id); continue; }
+      const seg = this._addSegment(na, nb, type, new RoadCurve(base, u0, u1), id);
+      // saved vertical profile (falls back to the freshly computed one if the sampling ever changes)
+      if (Array.isArray(raw) && raw.length === seg.heights.length) {
+        seg.rawHeights = unmm(raw);
+        seg.heights = Array.isArray(pad) && pad.length === raw.length ? seg.rawHeights.map((v, i) => v + pad[i] / 1000) : Float32Array.from(seg.rawHeights);
+        seg.y0 = na.y;
+      }
+      segs.push(seg);
+    }
+    this._nextNode = Math.max(this._nextNode, data.nextNode || 1);
+    this._nextSeg = Math.max(this._nextSeg, data.nextSeg || 1);
+    // the tail of _finishMutation without recomputing heights or re-grading the terrain
+    const nodes = [...this.nodes.values()];
+    for (const node of nodes) computeJunction(node, this);
+    for (const node of nodes) {
+      computeJunction(node, this);
+      this._clearJunctionVegetation(node);
+      this.dirtyNodes.add(node.id);
+    }
+    this._alignPhases(new Set(nodes.map((n) => n.id)));
+    for (const seg of segs) {
+      this._buildPoints(seg);
+      this._refreshLanes(seg);
+      this.dirtySegments.add(seg.id);
+    }
+    this._laneGraphCache = null;
+    this.world.roads.version++;
+    this.events.emit('roads:changed', { version: this.world.roads.version, added: segs.map((sg) => sg.id), removed: [] });
   }
 
   /** Remove everything (used by showcase resets). */

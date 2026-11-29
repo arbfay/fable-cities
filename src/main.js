@@ -8,6 +8,7 @@ import { AssetLoader } from './core/AssetLoader.js';
 import { installDebugAPI } from './core/DebugAPI.js';
 import { MODULES } from './modules/registry.js';
 import { makeRng } from './shared/random.js';
+import { getSaveMeta } from './shared/saveStore.js';
 
 const loadingBar = document.getElementById('loading-bar');
 const loadingStatus = document.getElementById('loading-status');
@@ -79,6 +80,17 @@ async function boot() {
     }
   }
 
+  // --- save game requested by URL (?load=<id>): the world must be generated from the save's seed ---
+  if (config.load && !ctx.startChoice) {
+    const meta = getSaveMeta(config.load);
+    if (meta) {
+      config.seed = meta.seed; world.seed = meta.seed; world.rng = makeRng(meta.seed);
+      world.economy.cityName = meta.name;
+      config.demo = false;
+      ctx.startChoice = { mode: 'load', saveId: meta.id, seed: meta.seed, cityName: meta.name, cityId: meta.cityId };
+    } else console.warn('[main] ?load: no save with id', config.load);
+  }
+
   // --- load modules in order ---
   const list = [...MODULES].sort((a, b) => a.order - b.order).filter((m) => !config.focus || config.focus.includes(m.name));
   let i = 0;
@@ -124,6 +136,20 @@ async function boot() {
     }
   }
 
+  // --- saved city ---
+  if (ctx.startChoice && ctx.startChoice.mode === 'load') {
+    setLoading(0.92, 'Restoring your city');
+    try {
+      const res = await world.save.api.load(ctx.startChoice.saveId);
+      ctx.moduleStatus.load = { ok: true, ...res };
+    } catch (err) {
+      console.error('[main] loading the save failed', err);
+      ctx.moduleStatus.load = { ok: false, error: String(err && err.stack || err) };
+      debug.errors.push(`load: ${err && err.message}`);
+      events.emit('notification', { kind: 'error', title: 'Could not load the save', text: String(err && err.message || err) });
+    }
+  }
+
   // --- demo city ---
   if (config.demo) {
     setLoading(0.92, 'Building city');
@@ -140,7 +166,8 @@ async function boot() {
 
   // An empty world has no city to look at. Map origin is wherever the heightmap put it — often a
   // slope or open water — so search for the flattest dry patch and open the camera over that.
-  if (!config.demo && !config.showcase) {
+  const loadedSave = ctx.moduleStatus.load && ctx.moduleStatus.load.ok;
+  if (!config.demo && !config.showcase && !loadedSave) {
     const spot = findBuildableStart(world);
     if (spot) {
       debug.presets.newcity = { target: { x: spot.x, z: spot.z }, distance: 380, yaw: 0.6, pitch: 0.62 };
@@ -148,7 +175,7 @@ async function boot() {
       if (config.debug) console.log('[main] new-city start', spot);
     }
   }
-  debug.setCamera(config.cam, true) || debug.setCamera('city', true);
+  if (!loadedSave) debug.setCamera(config.cam, true) || debug.setCamera('city', true);
   setLoading(1, 'Ready');
   await debug.waitStable(2);
   document.getElementById('loading')?.classList.add('hidden');

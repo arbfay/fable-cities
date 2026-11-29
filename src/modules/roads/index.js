@@ -49,6 +49,9 @@ export async function init(ctx) {
     getNode: (id) => network.nodes.get(id) || null,
     heightAt: (segmentId, s) => { const seg = network.segments.get(segmentId); return seg ? network.heightAt(seg, s) : null; },
     clear: () => network.clear(),
+    /** Save games: snapshot / rebuild the whole network (see RoadNetwork.serialize). */
+    serialize: () => network.serialize(),
+    restore: (data) => network.restore(data),
     flush: () => renderer.flush(),
     rebuild: () => { network.refreshAll(); renderer.flush(); },
     conformAll: () => network._conformTerrainFor([...network.segments.keys()], [...network.nodes.keys()]),

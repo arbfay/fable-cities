@@ -195,7 +195,10 @@ export class ServicesModel {
     // terrace the whole lot (building + lawn + kerb) if the terrain module offers it: the pad then
     // sits flush on level ground and the visuals need no retaining wall
     const tapi = world.terrain.api;
-    if (tapi) {
+    if (Number.isFinite(opts.restoreY)) {
+      // save game: the terrain (pad included) was restored exactly, do not terrace it again
+      rec.y = opts.restoreY; rec.flattened = !!opts.restoreFlattened;
+    } else if (tapi) {
       try {
         const yaw = rec.yaw, c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
         const hw = (def.w + 15) / 2, hd = (def.d + 15) / 2;
@@ -216,6 +219,23 @@ export class ServicesModel {
     this._rasterise(def.id);
     this._bump('service:added', rec);
     return rec;
+  }
+
+  /** Save games: type, position, rotation, name and build day of every service building. */
+  serialize() {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    return this.list.map((s) => [s.type, s.x, s.z, s.yaw || 0, s.name, s.builtDay || 0, r(s.y), s.flattened ? 1 : 0]);
+  }
+  /** Rebuild saved service buildings: free, silent, same terraced pads. */
+  restore(list) {
+    for (const s of this.list.slice()) this.remove(s.id);
+    let failed = 0;
+    for (const [type, x, z, yaw, name, builtDay, y, flattened] of list || []) {
+      const rec = this.place(type, x, z, { free: true, silent: true, yaw, name, restoreY: y, restoreFlattened: flattened });
+      if (rec) rec.builtDay = builtDay; else failed++;
+    }
+    if (failed) console.warn(`[services] ${failed} saved service building(s) could not be placed: ${this.lastError}`);
+    return failed;
   }
 
   remove(id) {

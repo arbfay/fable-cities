@@ -268,6 +268,58 @@ function siteLevel(lot) {
   return { y, plinth };
 }
 
+/**
+ * Save games. Buildings are keyed by their lot's geometry key (lot ids are renumbered when zoning is
+ * rebuilt); everything else needed to regenerate the same building is its seed, level and roll.
+ */
+function serialize() {
+  const out = [];
+  for (const e of entries.values()) {
+    const b = e.b;
+    const key = e.lot && e.lot.key;
+    if (!key) continue;
+    out.push([key, b.type, b.level, b.seed, e.variant | 0, e.minCap ? [e.minCap.residents, e.minCap.jobs] : 0,
+      b.state === 'built' ? 1 : 0, Math.round(b.progress * 1000) / 1000, Math.round(b.age || 0), b.builtAt == null ? null : b.builtAt,
+      Math.round(b.y * 1000) / 1000, e.plinth ? Math.round(-e.plinth.y * 1000) / 1000 : 0]);
+  }
+  return { list: out };
+}
+
+/** Rebuild saved buildings on the current lots. Returns Map(lotKey → building record). */
+function restore(data) {
+  for (const id of [...entries.keys()]) remove(id);
+  lastGameT = null; // the clock was just moved to the saved date: do not grow through the jump
+  const lots = currentLots();
+  const byKey = new Map(lots.map((l) => [l.key, l]));
+  const placed = new Map();
+  let missing = 0;
+  for (const [key, type, level, seed, variant, minCap, built, progress, age, builtAt, y, plinth] of (data && data.list) || []) {
+    const lot = byKey.get(key);
+    if (!lot || lot.type !== type) { missing++; continue; }
+    const b = spawn(lot, {
+      level, seed, variant, minCap: minCap ? { residents: minCap[0], jobs: minCap[1] } : null,
+      state: built ? 'built' : 'construction', progress,
+      site: Number.isFinite(y) ? { y, plinth } : null,
+    });
+    if (!b) { missing++; continue; }
+    b.seed = seed; // spawn() normalises seeds to int32; keep the saved value so a re-save is identical
+    b.age = age || 0;
+    b.builtAt = builtAt;
+    placed.set(key, b);
+  }
+  if (missing) console.warn(`[buildings] ${missing} saved building(s) had no matching lot`);
+  return placed;
+}
+
+/** Site of a building restored from a save: its saved ground height and plinth, no terrain change. */
+function savedSite(lot, site) {
+  const depth = site.plinth || 0;
+  const plinth = depth > 0
+    ? { geo: 'box', mat: 'concrete', x: 0, y: -depth, z: 0, w: lot.w - 0.5, h: depth + 0.02, d: lot.d - 0.5, p1: [3, 0, 0, 3], p2: [3, 0.5, 0.5, 4], color: [0.66, 0.66, 0.64] }
+    : null;
+  return { y: site.y, plinth };
+}
+
 function emit(ev, b) { ctxRef.events.emit(ev, b); }
 function bump() { ctxRef.world.buildings.version++; }
 
@@ -283,7 +335,7 @@ function spawn(lot, opts = {}) {
   const id = nextId++;
   const seed = Number.isFinite(opts.seed) ? opts.seed | 0 : hash2(baseSeed, id);
   const level = Math.max(1, Math.min(5, Math.round(opts.level || 1)));
-  const site = siteLevel(lot);
+  const site = opts.site ? savedSite(lot, opts.site) : siteLevel(lot);
   const state = opts.state === 'construction' || (opts.state == null && opts.built !== true) ? 'construction' : 'built';
   const progress = state === 'built' ? 1 : Math.max(0, Math.min(0.999, opts.progress || 0));
   const b = {
@@ -291,7 +343,11 @@ function spawn(lot, opts = {}) {
     height: 0, floors: 0, residents: 0, jobs: 0, state, progress, seed, age: 0, builtAt: null,
     roadSegmentId: lot.roadSegmentId != null ? lot.roadSegmentId : null, stacks: [], vents: [],
   };
-  const e = { b, lot, recipe: null, refs: [], detail: null, detailStep: -1, plinth: site.plinth, duration: buildSeconds(type, level) };
+  const e = {
+    b, lot, recipe: null, refs: [], detail: null, detailStep: -1, plinth: site.plinth, duration: buildSeconds(type, level),
+    // which roll of this level the building uses and the capacity it must not drop below (level-ups, save games)
+    variant: opts.variant | 0, minCap: opts.minCap || null,
+  };
   applyRecipe(e);
   entries.set(id, e);
   byLot.set(lot.id, e);
@@ -640,6 +696,8 @@ export async function init(ctx) {
     fastForward,
     get: (id) => (entries.has(id) ? entries.get(id).b : null),
     at: buildingAt,
+    serialize: () => serialize(),
+    restore: (data) => restore(data),
     levelUp: (id) => { const e = entries.get(id); return e ? setLevel(id, e.b.level + 1) : null; },
     setLevel,
     /** Fallback lots for a world without a zoning module (showcase / tests). */

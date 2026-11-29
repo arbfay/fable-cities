@@ -40,6 +40,35 @@ export const api = {
   getSpeed() { return ctx.world.time.speed; },
   setTax(type, rate) { return economy.setTax(type, rate); },
   getTax(type) { return ctx.world.economy.taxRate[type]; },
+  /**
+   * Save games. The orchestrator (modules/save) calls these in order: restoreTime before anything is
+   * built, restoreServices after the roads, restoreState once the buildings exist again.
+   */
+  save: {
+    serialize(lotKeyOf) {
+      const t = ctx.world.time;
+      return {
+        time: { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: t.weekday, totalDays: t.totalDays, elapsedGameSeconds: t.elapsedGameSeconds, speed: t.speed },
+        services: services.serialize(),
+        economy: economy.serialize(lotKeyOf),
+        milestones: milestones.serialize(),
+      };
+    },
+    restoreTime(time) {
+      if (!time) return;
+      const t = ctx.world.time;
+      for (const k of ['year', 'month', 'day', 'hour', 'minute', 'weekday', 'totalDays', 'elapsedGameSeconds']) if (Number.isFinite(time[k])) t[k] = time[k];
+      clock.resetPending();
+      ctx.events.emit('time:set', t.hour);
+    },
+    restoreServices(list) { return services.restore(list); },
+    restoreState(data, buildingOfLot) {
+      economy.restore(data && data.economy, buildingOfLot);
+      milestones.restore(data && data.milestones);
+      const sp = data && data.time && Number.isFinite(data.time.speed) ? data.time.speed : 1;
+      clock.setSpeed(Math.max(1, Math.min(3, sp)));
+    },
+  },
   /** Local land value 0..1 at a world point (services nearby, industry within 120 m, city happiness). */
   landValueAt(x, z) { return economy ? economy.landValueAt(x, z) : ctx.world.economy.landValue; },
 

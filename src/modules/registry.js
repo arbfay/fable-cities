@@ -23,4 +23,5 @@ export const MODULES = [
   { name: 'tools', order: 100, load: () => import('./tools/index.js') },
   { name: 'ui', order: 110, load: () => import('./ui/index.js') },
   { name: 'audio', order: 120, load: () => import('./audio/index.js') },
+  { name: 'save', order: 130, load: () => import('./save/index.js') },
 ];

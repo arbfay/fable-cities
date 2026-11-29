@@ -136,6 +136,7 @@ export const SHORTCUTS = [
   { group: 'Simulation', keys: [['Space']], desc: 'Pause / resume' },
   { group: 'Simulation', keys: [['+'], ['−']], desc: 'Faster / slower' },
   { group: 'Simulation', keys: [['Shift', '1-3']], chord: true, desc: 'Speed steps 1 · 2 · 3' },
+  { group: 'Interface', keys: [['Ctrl', 'S'], ['⌘', 'S']], chord: true, desc: 'Save the city (autosaves every 7 game days)' },
   { group: 'Interface', keys: [['H']], desc: 'Hide / show the HUD (cinematic)' },
   { group: 'Interface', keys: [['O']], desc: 'Settings' },
   { group: 'Interface', keys: [['N']], desc: 'Notifications' },

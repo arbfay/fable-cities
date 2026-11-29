@@ -6,7 +6,8 @@
  * by the time the registry gets here the screen has already been shown and dismissed.
  *
  * Contract (called by core):
- *   showStartScreen(ctx) -> Promise<{ mode:'new'|'demo', seed:number, cityName:string, quality?:string }>
+ *   showStartScreen(ctx) -> Promise<{ mode:'new'|'demo'|'load', seed:number, cityName:string, quality?:string,
+ *                                     saveId?:string, cityId?:string }>   ('load': a save from localStorage)
  *   setProgress(fraction, text)   optional, mirrors the core loading bar
  *   hide()
  *
@@ -24,6 +25,7 @@ import { injectStyles } from './styles.js';
 import { suggestName, randomSeed } from './names.js';
 import { makeHeightSource } from './heightsource.js';
 import { paintRelief } from './Minimap.js';
+import { listSaves, readThumb, deleteSave } from '../../shared/saveStore.js';
 
 export const name = 'menu';
 
@@ -98,6 +100,7 @@ export function showStartScreen(ctx, opts = {}) {
     pct: $('#fm-pct'),
     applyTxt: $('#fm-apply-txt'),
     foot: $('#fm-foot-seed'),
+    saves: $('#fm-saves'),
   };
 
   // ---- backdrop + seed preview ------------------------------------------------------------
@@ -159,17 +162,19 @@ export function showStartScreen(ctx, opts = {}) {
 
   // ---- choices ----------------------------------------------------------------------------
   const wasPaused = world.time.paused;
-  const choose = (mode) => {
+  const choose = (mode, save = null) => {
     if (!root || root.dataset.phase !== 'choose') return;
-    const seed = clampSeed(parseInt(els.seedInput.value, 10));
-    const cityName = (els.nameInput.value || els.nameInput.placeholder || 'New Fable').trim().slice(0, 28);
+    const seed = save ? save.seed : clampSeed(parseInt(els.seedInput.value, 10));
+    const cityName = save ? save.name : (els.nameInput.value || els.nameInput.placeholder || 'New Fable').trim().slice(0, 28);
     world.time.paused = wasPaused;
     if (preview) { setTimeout(hide, 60); }
     else { enterLoading(mode, seed, cityName); watchCoreProgress(events); }
     const choice = { mode, seed, cityName, quality: currentQuality };
+    if (save) { choice.saveId = save.id; choice.cityId = save.cityId; }
     if (resolveChoice) { const r = resolveChoice; resolveChoice = null; r(choice); }
   };
   on(els.newBtn, 'click', () => choose('new'));
+  renderSaves((save) => choose('load', save));
   on(els.demoBtn, 'click', () => choose('demo'));
   on(els.form, 'submit', (e) => { e.preventDefault(); choose('new'); });
 
@@ -185,7 +190,7 @@ export function showStartScreen(ctx, opts = {}) {
   on(window, 'resize', () => { if (backdrop) backdrop.resize(); });
 
   if (!preview) world.time.paused = true;
-  setTimeout(() => { if (els && els.newBtn) els.newBtn.focus({ preventScroll: true }); }, 80);
+  setTimeout(() => { if (!els) return; const c = els.saves && !els.saves.hidden ? els.saves.querySelector('.fm-choice') : null; (c || els.newBtn)?.focus({ preventScroll: true }); }, 80);
 
   return new Promise((resolve) => { resolveChoice = resolve; });
 }
@@ -279,13 +284,89 @@ function applyQuality(q, ctx) {
   setTimeout(() => window.location.replace(url.toString()), 380);
 }
 
+// ------------------------------------------------------------------------------- saved cities
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtGameDate = (d) => (d && d.year ? `${d.day} ${MONTHS[(d.month || 1) - 1]} ${d.year}` : '');
+const fmtPop = (n) => `${Math.round(n || 0).toLocaleString('en-GB')} residents`;
+function fmtAgo(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (!Number.isFinite(s)) return '';
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/**
+ * "Continue" (newest save) and a list of every saved city with load / delete. The autosave belongs
+ * to whichever city was played last; it is listed as that city's autosave. Re-rendered on delete.
+ */
+function renderSaves(onLoad) {
+  const box = els && els.saves;
+  if (!box) return;
+  const saves = listSaves();
+  box.hidden = saves.length === 0;
+  els.newBtn.classList.toggle('fm-choice--primary', saves.length === 0);
+  if (!saves.length) { box.innerHTML = ''; return; }
+  const latest = saves[0];
+  const thumb = (m) => readThumb(m.id);
+  const label = (m) => (m.kind === 'auto' ? `${escapeHtml(m.name)} <em>autosave</em>` : escapeHtml(m.name));
+  const meta = (m) => [fmtGameDate(m.gameDate), fmtPop(m.population), `saved ${fmtAgo(m.savedAt)}`].filter(Boolean).join(' · ');
+  const t0 = thumb(latest);
+  box.innerHTML = `
+    <div class="fm-panel__hd"><h2>Continue</h2><span>${saves.length} save${saves.length === 1 ? '' : 's'}</span></div>
+    <button class="fm-choice fm-choice--primary" type="button" data-load="${escapeAttr(latest.id)}">
+      <span class="fm-choice__thumb">${t0 ? `<img src="${t0}" alt="" width="240" height="135">` : '<span class="fm-save-noimg"></span>'}
+        <span class="fm-choice__tag">${latest.kind === 'auto' ? 'Autosave' : 'Saved city'}</span></span>
+      <span class="fm-choice__body">
+        <span class="fm-choice__title">${escapeHtml(latest.name)}</span>
+        <span class="fm-choice__desc">${escapeHtml(meta(latest))}</span>
+      </span>
+      <svg class="fm-choice__go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M12 5l7 7-7 7"/></svg>
+    </button>
+    ${saves.length > 1 ? `<details class="fm-savelist"><summary>All saved cities</summary><ul>${saves.map((m) => `
+      <li class="fm-saverow">
+        <button class="fm-saverow__load" type="button" data-load="${escapeAttr(m.id)}">
+          <span class="fm-saverow__name">${label(m)}</span>
+          <span class="fm-saverow__meta">${escapeHtml(meta(m))}</span>
+        </button>
+        <button class="fm-saverow__del" type="button" data-del="${escapeAttr(m.id)}" aria-label="Delete ${escapeAttr(m.name)}" title="Delete">×</button>
+      </li>`).join('')}</ul></details>` : `<button class="fm-savedel-one" type="button" data-del="${escapeAttr(latest.id)}">Delete this save</button>`}
+    <div class="fm-saves__sep"></div>`;
+  for (const b of box.querySelectorAll('[data-load]')) {
+    b.addEventListener('click', () => { const m = listSaves().find((x) => x.id === b.dataset.load); if (m) onLoad(m); });
+  }
+  for (const b of box.querySelectorAll('[data-del]')) {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // two-step delete without a blocking dialog: first click arms, second click deletes
+      if (b.dataset.armed !== '1') {
+        b.dataset.armed = '1';
+        b.textContent = b.classList.contains('fm-savedel-one') ? 'Click again to delete' : 'Delete?';
+        setTimeout(() => { if (b.isConnected && b.dataset.armed === '1') { delete b.dataset.armed; b.textContent = b.classList.contains('fm-savedel-one') ? 'Delete this save' : '×'; } }, 3000);
+        return;
+      }
+      deleteSave(b.dataset.del);
+      const open = box.querySelector('.fm-savelist')?.open;
+      renderSaves(onLoad);
+      const list = box.querySelector('.fm-savelist');
+      if (list && open) list.open = true;
+    });
+  }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function enterLoading(mode, seed, cityName) {
   root.dataset.phase = 'loading';
   els.loadName.textContent = cityName;
-  els.loadMeta.textContent = mode === 'demo' ? `Demo city · seed ${seed}` : `Empty map · seed ${seed}`;
+  els.loadMeta.textContent = mode === 'demo' ? `Demo city · seed ${seed}` : mode === 'load' ? `Saved city · seed ${seed}` : `Empty map · seed ${seed}`;
   els.help.dataset.emph = '1';
   els.helpNote.textContent = 'Read this while it builds';
-  progress = { target: 0.03, shown: 0, text: mode === 'demo' ? 'Waking the city' : 'Shaping the land', stamp: performance.now(), timer: 0 };
+  progress = { target: 0.03, shown: 0, text: mode === 'demo' ? 'Waking the city' : mode === 'load' ? 'Reading your save' : 'Shaping the land', stamp: performance.now(), timer: 0 };
   paintProgress();
   if (backdrop) backdrop.stop();          // a still frame costs nothing while the world is built
   progress.timer = setInterval(tickProgress, 180);
@@ -420,6 +501,7 @@ function markup(seed, suggested, cityName, quality) {
 
     <div class="fm-panel">
       <form id="fm-form" class="fm-choose" novalidate>
+        <div class="fm-saves" id="fm-saves" hidden></div>
         <div class="fm-panel__hd"><h2>Start a world</h2><span>Step 1 of 1</span></div>
 
         <div class="fm-fields">
