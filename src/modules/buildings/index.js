@@ -22,7 +22,8 @@ import { makeRng, hash2, hashString } from '../../shared/random.js';
 import { createMaterials } from './materials.js';
 import { makeGeometries } from './geometry.js';
 import { BuildingRenderer } from './renderer.js';
-import { generate, constructionMass, constructionDetail } from './generators.js';
+import { constructionMass, constructionDetail } from './generators.js';
+import { recipeFor, levelUpRecipe } from './levelRecipe.js';
 import { generateLots, defaultTypeFor } from './lots.js';
 import { FACADE_UNIFORMS } from './facadeShader.js';
 
@@ -191,14 +192,19 @@ function groundFor(b) {
   };
 }
 
-function applyRecipe(e) {
+/**
+ * (Re)build a building's recipe. `e.variant` picks which roll of the current level it uses (chosen at
+ * level-up, see levelRecipe.js) and `e.minCap` is the capacity it has already reached, so a building
+ * never reports fewer homes or jobs than before it levelled up.
+ */
+function applyRecipe(e, recipe = null) {
   const b = e.b;
-  const r = generate(b, e.lot, makeRng(hash2(b.seed | 0, b.level)), { ground: groundFor(b) });
+  const r = recipe || recipeFor(b, e.lot, e.variant || 0, { ground: groundFor(b) });
   e.recipe = r;
   b.height = Math.round(r.height * 100) / 100;
   b.floors = r.floors;
-  b.residents = r.residents;
-  b.jobs = r.jobs;
+  b.residents = Math.max(r.residents, e.minCap ? e.minCap.residents : 0);
+  b.jobs = Math.max(r.jobs, e.minCap ? e.minCap.jobs : 0);
   b.stacks = r.stacks.map((s) => toWorld(b, s));
   b.vents = r.vents.map((v) => toWorld(b, v));
   b.chimneys = b.stacks; // alias consumed by effects
@@ -325,9 +331,24 @@ function setLevel(id, level) {
   if (!e) return null;
   level = Math.max(1, Math.min(5, Math.round(level)));
   if (level === e.b.level) return e.b;
-  const up = level > e.b.level;
-  e.b.level = level;
-  applyRecipe(e);
+  const b = e.b;
+  const up = level > b.level;
+  if (up) {
+    // never shrink on a level-up: pick a roll of the new level that keeps every home and job
+    const prev = { residents: b.residents || 0, jobs: b.jobs || 0, floors: b.floors || 0 };
+    b.level = level;
+    const pick = levelUpRecipe(b, e.lot, prev, { ground: groundFor(b) });
+    e.variant = pick.variant;
+    e.minCap = { residents: prev.residents, jobs: prev.jobs };
+    applyRecipe(e, pick.recipe);
+  } else {
+    b.level = level;
+    e.variant = 0;
+    e.minCap = null;
+    applyRecipe(e);
+  }
+  // still on scaffolding: the remaining build time follows the new level, progress is kept
+  if (b.state === 'construction') e.duration = buildSeconds(b.type, level);
   remount(e);
   bump();
   if (up) { stats.levelUps++; emit('building:levelup', e.b); }
@@ -385,6 +406,12 @@ function growthStep(dt) {
   const eco = ctxRef.world.economy || {};
   const landValue = Number.isFinite(eco.landValue) ? eco.landValue : 0.4;
   const happiness = Number.isFinite(eco.happiness) ? eco.happiness : 0.6;
+  // land value where it matters: at the lot / building (simulation), else the city-wide figure
+  const sim = ctxRef.world.simulation && ctxRef.world.simulation.api;
+  const landValueAt = (x, z) => {
+    const v = sim && typeof sim.landValueAt === 'function' ? sim.landValueAt(x, z) : NaN;
+    return Number.isFinite(v) ? v : landValue;
+  };
   // new buildings on empty lots
   const boost = starterBoost(lots.length - entries.size);
   for (const lot of lots) {
@@ -394,15 +421,16 @@ function growthStep(dt) {
     if (rng() >= p) continue;
     const t = ctxRef.world.terrain;
     if (t && typeof t.isWater === 'function' && t.isWater(lot.x, lot.z)) continue;
+    const lv = landValueAt(lot.x, lot.z);
     let level = 1;
-    if (rng() < landValue * 0.9) level++;
-    if (rng() < landValue * 0.35) level++;
+    if (rng() < lv * 0.9) level++;
+    if (rng() < lv * 0.35) level++;
     spawn(lot, { level });
   }
-  // construction progress and ageing
+  // construction progress and ageing (age counts from completion: MATURE_AGE is "finished for 14 h")
   for (const e of entries.values()) {
     const b = e.b;
-    b.age += dt;
+    if (b.state === 'built') b.age += dt;
     if (b.state === 'construction') {
       const before = Math.floor(b.progress * CONSTRUCTION_STEPS);
       b.progress = Math.min(1, b.progress + (dt * constructionSpeed) / e.duration);
@@ -419,11 +447,12 @@ function growthStep(dt) {
     const periods = Math.floor(dayAcc / LEVELUP_PERIOD);
     dayAcc -= periods * LEVELUP_PERIOD;
     const days = (periods * LEVELUP_PERIOD) / DAY;
-    const chance = 0.06 * days * (0.35 + 0.65 * happiness) * (0.4 + 0.6 * landValue);
+    const chance = 0.06 * days * (0.35 + 0.65 * happiness);
     for (const e of entries.values()) {
       const b = e.b;
       if (b.state !== 'built' || b.level >= 5 || b.age < MATURE_AGE) continue;
-      const q = chance / (1 + 0.8 * (b.level - 1));
+      const lv = Number.isFinite(b.landValue) ? b.landValue : landValueAt(b.x, b.z);
+      const q = (chance * (0.4 + 0.6 * lv)) / (1 + 0.8 * (b.level - 1));
       if (rng() < q) setLevel(b.id, b.level + 1);
     }
   }
@@ -522,11 +551,8 @@ function infoValue(b) {
   switch (infoView) {
     case 'zoning': return null;
     case 'happiness': return (Number.isFinite(b.happiness) ? b.happiness : Number.isFinite(eco.happiness) ? eco.happiness : 0.6) + j * 0.2;
-    case 'landvalue': {
-      const base = Number.isFinite(b.landValue) ? b.landValue : Number.isFinite(eco.landValue) ? eco.landValue : 0.4;
-      const bonus = b.type === 'office' || b.type === 'com-high' ? 0.15 : b.type === 'ind' ? -0.2 : 0;
-      return base + bonus + (b.level - 1) * 0.05 + j * 0.15;
-    }
+    // the simulation's own per-building value (the same number growth and level-ups use)
+    case 'landvalue': return Number.isFinite(b.landValue) ? b.landValue : Number.isFinite(eco.landValue) ? eco.landValue : 0.4;
     case 'pollution': {
       const p = b.type === 'ind' ? 0.85 : b.type.startsWith('com') ? 0.35 : b.type === 'office' ? 0.2 : 0.1;
       return 1 - Math.min(1, p + Math.max(0, Number.isFinite(eco.pollution) ? eco.pollution - 0.3 : 0) + j * 0.1);

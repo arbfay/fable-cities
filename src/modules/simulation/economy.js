@@ -318,7 +318,9 @@ export class Economy {
       }
       industrialNearHomes = n ? hit / pop : 0;
     }
-    e.pollution = clamp01(indShare * 0.35 + industrialNearHomes * 0.6 + (1 - cov.garbage) * 0.1 * Math.min(1, pop / 500) + (1 - cov.sewage) * 0.1 * Math.min(1, pop / 500));
+    // city-wide part of the pollution index; the "industry next door" part depends on where you stand
+    const pollutionBase = indShare * 0.35 + (1 - cov.garbage) * 0.1 * Math.min(1, pop / 500) + (1 - cov.sewage) * 0.1 * Math.min(1, pop / 500);
+    e.pollution = clamp01(pollutionBase + industrialNearHomes * 0.6);
     const traffic = this.world.traffic;
     if (traffic && typeof traffic.congestion === 'number') e.congestion = clamp01(traffic.congestion);
     else {
@@ -329,6 +331,14 @@ export class Economy {
     if (inhabited) {
       e.education = damp(e.education, 0.1 + 0.85 * cov.education, 0.08, 1);
       e.landValue = clamp01(0.25 + 0.3 * e.happiness + 0.25 * (cov.police * 0.5 + cov.health * 0.3 + cov.education * 0.2) - 0.35 * e.pollution);
+    }
+    // Local land value: the city formula above evaluated with the coverage and industry found at one
+    // spot. Its resident-weighted average is the city value, so the two never disagree on balance.
+    this._lv = inhabited ? { happiness: e.happiness, pollutionBase, sources: pollutionSources.map((s) => ({ x: s.x, z: s.z })) } : null;
+    for (const b of buildings) {
+      if (!b) continue;
+      const st = this._occ.get(b.id);
+      b.landValue = this.landValueAt(b.x, b.z, st && st.covVersion === sVersion ? st.cov : null);
     }
 
     // ---------- 5. happiness (held at its seed value until someone lives here) ----------
@@ -376,6 +386,30 @@ export class Economy {
     if (servicesDirty) this._lastServicesVersion = sVersion;
 
     this.events.emit('economy:changed', e);
+  }
+
+  /**
+   * Land value 0..1 at one spot: city happiness, the police / health / education coverage there and
+   * industry within 120 m. Same weights as the city-wide `economy.landValue`. Until someone lives in
+   * the city that value is still its seed, so this returns it unchanged.
+   * `rawCov` (optional) is a cached per-service raw coverage array in SERVICE_IDS order.
+   */
+  landValueAt(x, z, rawCov = null) {
+    const e = this.world.economy;
+    const lv = this._lv;
+    if (!lv) return e.landValue;
+    const svc = this.services;
+    const covAt = (id) => {
+      const raw = rawCov ? rawCov[SERVICE_IDS.indexOf(id)] : svc.rawCoverageAt(x, z, id);
+      return clamp01(raw * svc.strain[id]);
+    };
+    let near = 0;
+    for (const s of lv.sources) {
+      const dx = s.x - x, dz = s.z - z;
+      if (dx * dx + dz * dz < 120 * 120) { near = 1; break; }
+    }
+    const pollution = clamp01(lv.pollutionBase + near * 0.6);
+    return clamp01(0.25 + 0.3 * lv.happiness + 0.25 * (covAt('police') * 0.5 + covAt('health') * 0.3 + covAt('education') * 0.2) - 0.35 * pollution);
   }
 
   _utilityFactor(e) {

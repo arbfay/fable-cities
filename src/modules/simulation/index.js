@@ -40,6 +40,8 @@ export const api = {
   getSpeed() { return ctx.world.time.speed; },
   setTax(type, rate) { return economy.setTax(type, rate); },
   getTax(type) { return ctx.world.economy.taxRate[type]; },
+  /** Local land value 0..1 at a world point (services nearby, industry within 120 m, city happiness). */
+  landValueAt(x, z) { return economy ? economy.landValueAt(x, z) : ctx.world.economy.landValue; },
 
   /** Step the simulation by whole game minutes (deterministic, no rendering involved). */
   tick(minutes = 1) {

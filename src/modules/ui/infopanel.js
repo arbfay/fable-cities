@@ -105,7 +105,7 @@ export function createInfoPanel(hud) {
     if (floors != null) fields.push({ k: 'Floors', v: fmtInt(floors), icon: 'tower' });
     if (num(b.height)) fields.push({ k: 'Height', v: `${Math.round(b.height)}`, icon: 'ruler', small: 'm' });
     if (num(b.w) && num(b.d)) fields.push({ k: 'Footprint', v: `${Math.round(b.w)} × ${Math.round(b.d)}`, icon: 'grid', small: 'm' });
-    if (num(b.landValue)) fields.push({ k: 'Land value', v: fmtMoney(b.landValue), icon: 'landvalue' });
+    if (num(b.landValue)) fields.push({ k: 'Land value', v: fmtPct(b.landValue), icon: 'landvalue', bar: b.landValue, barColor: '#ffd66b' });
     if (num(b.upkeep)) fields.push({ k: 'Upkeep', v: fmtMoney(-b.upkeep), icon: 'coin', cls: 'is-bad', small: `/ ${per()}` });
     if (num(b.taxes)) fields.push({ k: 'Taxes', v: fmtMoney(b.taxes), icon: 'taxes', cls: 'is-good', small: `/ ${per()}` });
     if (num(b.education)) fields.push({ k: 'Education', v: fmtPct(b.education), icon: 'education', bar: b.education, barColor: '#ffa726' });

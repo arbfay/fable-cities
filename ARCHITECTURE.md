@@ -110,7 +110,7 @@ building = { id, lotId, type, level(1-5), x, y, z, yaw, w, d, height, floors, re
 **terrain.api** — `getHeight/getNormal/isWater/raycast` (on `world.terrain`), `api.flattenRect(x0,z0,x1,z1,y,falloff)`, `api.conformPath(points /*[{x,y,z}]*/, width, falloff=6)` (roads call this once per segment — heights interpolated along the polyline, vegetation cleared in the corridor), `api.conformDisc(x,z,r,y,falloff)` (junctions), `api.clearVegetationRect/Circle`, `api.biome(x,z)`. Terrain must also clear vegetation under `world.services.list` footprints (`services:changed`) and under lots with buildings.
 **props.api** — `refresh()` re-scatters street furniture after roads change (props also listen to `roads:changed`).
 **traffic.api** — `setDensity(0..2)`, `spawnBurst(n)`.
-**simulation.api** — `setSpeed(0-3)`, `setTax(type, rate)`, `tick()`, `stats()`.
+**simulation.api** — `setSpeed(0-3)`, `setTax(type, rate)`, `tick()`, `stats()`, `landValueAt(x, z)` → 0..1 (the city land-value formula with the police/health/education coverage and industry found at that point). The simulation also writes `building.landValue` (same scale) every game hour; growth and level-ups use it.
 **tools** — activate via `events.emit('tool:select', 'road', { type:'avenue' })`; tools set `world.tool`, draw ghost previews, call the APIs above and emit `tool:changed`, `entity:selected`.
 **ui** — renders HUD into `ctx.uiRoot` (its own CSS file), listens to `sim:tick`, `economy:changed`, `time:tick`, `tool:changed`, `entity:selected`, `notification`.
 
