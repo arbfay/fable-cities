@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Static-assets-only Worker: serves the Vite build, no Worker script.
+  "name": "fable-cities",
+  "compatibility_date": "2026-11-29",
+  "assets": {
+    "directory": "./dist"
+  },
+  "routes": [
+    { "pattern": "cities.arbfay.com", "custom_domain": true }
+  ]
+}

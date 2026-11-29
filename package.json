@@ -23,5 +23,8 @@
   "homepage": "https://fablecities.rawscollections.com",
   "engines": {
     "node": ">=20.19"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
   }
 }
