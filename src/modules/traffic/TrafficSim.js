@@ -9,11 +9,26 @@
  * a junction whose exit is full, which keeps the network free of gridlock.
  *
  * Pedestrians walk the sidewalk lanes and wait at the kerb until the crossing is clear.
+ *
+ * Trips: every vehicle is a trip between two buildings — home → work in the morning, work → home in
+ * the evening, shopping in between (TRIP_MIX). It leaves from the lane in front of its origin lot,
+ * follows the fastest route (congested roads count as slower) and disappears on arrival, so traffic
+ * piles up where the city actually sends it and the road layout decides how bad that is.
  */
 import { polyAt } from './LaneNetwork.js';
 import { VEHICLE_SPECS, VEHICLE_IDS } from './VehicleModels.js';
 
 const KIND = { car: 'car', box: 'van', truck: 'truck', bus: 'bus' };   // vocabulary the audio module asked for
+
+/** Trip purposes by time of day: [from, to, weight]; 'home' = residential, 'work' = any job, 'shop' = commercial. */
+const TRIP_MIX = [
+  { until: 5.5, mix: [['shop', 'home', 0.45], ['work', 'home', 0.35], ['home', 'shop', 0.20]] },
+  { until: 10.5, mix: [['home', 'work', 0.70], ['home', 'shop', 0.18], ['work', 'work', 0.12]] },
+  { until: 16, mix: [['home', 'shop', 0.32], ['work', 'shop', 0.24], ['shop', 'home', 0.22], ['work', 'work', 0.22]] },
+  { until: 20, mix: [['work', 'home', 0.62], ['shop', 'home', 0.20], ['home', 'shop', 0.18]] },
+  { until: 24.1, mix: [['shop', 'home', 0.45], ['home', 'shop', 0.30], ['work', 'home', 0.25]] },
+];
+const TRIP_EXPAND = 6000; // A* budget for one trip (cross-town routes)
 
 const A_MAX = 2.85, B_COMF = 3.30, S0 = 2.05, T_HEAD = 1.05, DEC_MAX = -7.6;
 const CLAIM_DIST = 30;
@@ -57,6 +72,8 @@ export class TrafficSim {
     this._pbucket = []; this._pstamp = null; this._ptouched = [];
     this.congestion = 0;
     this.avgSpeedRatio = 1;
+    this._trip = null;           // cached trip endpoints (see _tripTables)
+    this.tripStats = { started: 0, arrived: 0, noRoute: 0, noEndpoints: 0 };
     this._astar = 16;
   }
 
@@ -95,6 +112,12 @@ export class TrafficSim {
   spawn(count, hint) {
     const net = this.net;
     if (!net.ready) return 0;
+    // a city: every vehicle is a trip between two of its buildings (no buildings → no traffic)
+    if (this.world && this.world.buildings && Array.isArray(this.world.buildings.list)) {
+      let made = 0;
+      for (let i = 0; i < count; i++) if (this._spawnTrip()) made++;
+      return made;
+    }
     let made = 0;
     for (let i = 0; i < count; i++) {
       let placed = false;
@@ -120,7 +143,7 @@ export class TrafficSim {
     return made;
   }
 
-  _makeVehicle(id, spec, elemIdx, s) {
+  _makeVehicle(id, spec, elemIdx, s, trip = null) {
     const rng = this.rng;
     const el = this.net.elements[elemIdx];
     const veh = {
@@ -133,8 +156,95 @@ export class TrafficSim {
       sl: 1 + (rng() - 0.5) * 0.055, sw: 1 + (rng() - 0.5) * 0.040, sh: 1 + (rng() - 0.5) * 0.045,
     };
     veh.half = spec.len * 0.5 * veh.sl;
+    if (trip) { veh.route = trip.path; veh.trip = { goal: trip.goal, goalS: trip.goalS }; }
     this._extendRoute(veh);
     return veh;
+  }
+
+  // ------------------------------------------------------------------ trips
+
+  /** Weighted trip endpoints (built buildings with a lane in front), rebuilt when the city changes. */
+  _tripTables() {
+    const w = this.world, net = this.net;
+    const bv = (w.buildings && w.buildings.version) || 0;
+    if (this._trip && this._trip.bv === bv && this._trip.nv === net.version && this.time - this._trip.at < 6) return this._trip;
+    const zapi = w.zones && w.zones.api;
+    const T = { bv, nv: net.version, at: this.time, home: [], work: [], shop: [] };
+    for (const b of w.buildings.list || []) {
+      if (!b || b.state !== 'built') continue;
+      const lot = zapi && zapi.lotById ? zapi.lotById(b.lotId) : null;
+      const lanes = lot && net.segLanes ? net.segLanes.get(lot.roadSegmentId) : null;
+      if (!lanes || !lanes.length) continue;
+      const e = { b, lot, lanes };
+      if (b.type && b.type.startsWith('res')) { if (b.residents > 0) T.home.push([e, b.residents]); }
+      else if (b.jobs > 0) {
+        T.work.push([e, b.jobs]);
+        if (b.type === 'com-low' || b.type === 'com-high') T.shop.push([e, b.jobs]);
+      }
+      // mixed-use towers house people above the shops
+      if (!b.type.startsWith('res') && b.residents > 0) T.home.push([e, b.residents]);
+    }
+    for (const k of ['home', 'work', 'shop']) {
+      let sum = 0;
+      T[k] = T[k].map(([e, wgt]) => { sum += wgt; return { e, cum: sum }; });
+      T[k].total = sum;
+    }
+    this._trip = T;
+    return T;
+  }
+
+  _pickEndpoint(list) {
+    if (!list.length) return null;
+    const r = this.rng() * list.total;
+    let lo = 0, hi = list.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid].cum < r) lo = mid + 1; else hi = mid; }
+    return list[lo].e;
+  }
+
+  /** Lanes in front of a lot, kerb-side lane first; with the arc position of the lot's frontage. */
+  _laneSpots(e) {
+    const els = this.net.elements, t = e.lot.frontage ? e.lot.frontage.t : 0.5;
+    const side = e.lot.side >= 0 ? 1 : -1;
+    return e.lanes
+      .map((li) => { const el = els[li]; const len = el.poly.len; return { li, s: Math.max(1.5, Math.min(len - 1.5, (el.dir > 0 ? t : 1 - t) * len)), near: el.dir === side }; })
+      .sort((a, b) => (b.near - a.near));
+  }
+
+  _spawnTrip() {
+    const T = this._tripTables();
+    const h = (this.world.time ? this.world.time.hour : 12) + ((this.world.time && this.world.time.minute) || 0) / 60;
+    const band = TRIP_MIX.find((m) => h < m.until) || TRIP_MIX[TRIP_MIX.length - 1];
+    const options = band.mix.filter(([f, to]) => T[f].length && T[to].length);
+    if (!options.length) { this.tripStats.noEndpoints++; return false; }
+    let r = this.rng() * options.reduce((a, o) => a + o[2], 0);
+    let pick = options[0];
+    for (const o of options) { r -= o[2]; if (r <= 0) { pick = o; break; } }
+    const from = this._pickEndpoint(T[pick[0]]);
+    if (!from) return false;
+    const starts = this._laneSpots(from);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const to = this._pickEndpoint(T[pick[1]]);
+      if (!to || to.b === from.b) continue;
+      const ends = this._laneSpots(to);
+      for (const st of starts) {
+        for (const en of ends) {
+          if (st.li === en.li && en.s <= st.s + 4) continue;
+          const path = st.li === en.li ? [st.li] : this.net.route(st.li, en.li, TRIP_EXPAND);
+          if (!path) continue;
+          const el = this.net.elements[st.li];
+          let id = this._pickType();
+          if ((id === 'bus' || id === 'truck') && el.rank < 2) id = 'car';
+          const spec = VEHICLE_SPECS[id] || VEHICLE_SPECS.car;
+          if (el.poly.len < spec.len * 1.6 || !this._clear(st.li, st.s, spec.len * 0.6)) return false;
+          const s = Math.max(0.5, Math.min(el.poly.len - spec.len, st.s));
+          this.vehicles.push(this._makeVehicle(id, spec, st.li, s, { path, goal: en.li, goalS: en.s }));
+          this.tripStats.started++;
+          return true;
+        }
+      }
+    }
+    this.tripStats.noRoute++;
+    return false;
   }
 
   spawnPeds(count) {
@@ -157,6 +267,7 @@ export class TrafficSim {
   }
 
   _extendRoute(veh) {
+    if (veh.trip) return false; // a trip ends where it was going
     const net = this.net;
     const last = veh.route[veh.route.length - 1];
     const lastEl = net.elements[last];
@@ -394,7 +505,7 @@ export class TrafficSim {
       const prevNode = wasConn ? el.junctionRef : null;
       veh.ri++;
       if (veh.ri >= veh.route.length) {
-        if (!this._extendRoute(veh) || veh.ri >= veh.route.length) { veh.dead = true; return; }
+        if (!this._extendRoute(veh) || veh.ri >= veh.route.length) { veh.dead = true; if (veh.trip) { veh.arrived = true; this.tripStats.arrived++; } return; }
       }
       veh.elem = veh.route[veh.ri];
       el = els[veh.elem];
@@ -404,6 +515,8 @@ export class TrafficSim {
       if (veh.ri > 40) { veh.route = veh.route.slice(veh.ri); veh.ri = 0; }
     }
     if (veh.route.length - veh.ri < 3) this._extendRoute(veh);
+    // arrived: the car turns in at its destination
+    if (veh.trip && veh.elem === veh.trip.goal && veh.s >= veh.trip.goalS) { veh.dead = true; veh.arrived = true; this.tripStats.arrived++; return; }
 
     const q = polyAt(el.poly, veh.s);
     veh.x = q.x; veh.y = q.y; veh.z = q.z;
@@ -546,6 +659,9 @@ export class TrafficSim {
     }
     this.avgSpeedRatio = ratioN ? ratioSum / ratioN : 1;
     this.congestion = total > 0 ? Math.min(1, weighted / total) : 0;
+    // routing sees the jams: lanes carry their road's congestion (LaneNetwork.route)
+    const els = this.net.elements;
+    for (const li of this.net.laneElems) { const el = els[li]; const sg = segs.get(el.segmentId); el.cong = sg ? sg.traffic || 0 : 0; }
   }
 }
 
