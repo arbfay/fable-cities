@@ -255,6 +255,16 @@ export async function init(ctx) {
     trees: vegetation.trees,
     /** Force LOD/instance refresh (e.g. after bulk edits). */
     refresh: () => { vegetation._forceUpdate = true; vegetation._undergrowthDirty = true; },
+    /** World grid overlay: 8 m cells (the zoning cell size), heavier lines every 64 m. */
+    GRID_CELL: 8,
+    get gridVisible() { return material.userData.uniforms.uGrid.value > 0; },
+    setGrid(on) {
+      const v = on ? 1 : 0;
+      if (material.userData.uniforms.uGrid.value === v) return;
+      material.userData.uniforms.uGrid.value = v;
+      events.emit('grid:changed', { visible: !!on });
+    },
+    toggleGrid() { this.setGrid(!this.gridVisible); },
     /** Tint the ground for info-view overlays (0 off … 1 full). */
     setInfoTint: (v) => { material.userData.uniforms.uInfoTint.value = v; horizonMaterial.userData.uniforms.uInfoTint.value = v; },
     stats: () => ({ cpuMs: Math.round(cpuMs), timing, trees: vegetation.aliveCount(), chunks: chunks.chunks.length, waterQuads: water.waterQuads.length, minH: hm.minH, maxH: hm.maxH }),

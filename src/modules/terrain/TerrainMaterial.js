@@ -47,6 +47,8 @@ export function createTerrainMaterial({ albedoArray, normalArray, controlTex, co
     uNearFade: { value: new THREE.Vector2(70, 300) },
     uSnowLine: { value: 172 },
     uInfoTint: { value: 0 },
+    // world grid overlay (0 = off): 8 m cell lines, heavier every 64 m — a planning aid (G key)
+    uGrid: { value: 0 },
     uNight: { value: 0 },
     // wired to engine.globalUniforms.uWetness below so rain really drives the specular lobe
     uWetness: { value: 0 },
@@ -96,6 +98,7 @@ uniform vec2 uDetailFade;
 uniform vec2 uNearFade;
 uniform float uSnowLine;
 uniform float uInfoTint;
+uniform float uGrid;
 uniform float uNight;
 uniform float uWetness;
 uniform vec3 uMoonDir;
@@ -450,8 +453,33 @@ reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color 
   vec3 albMin = max(diffuseColor.rgb, diffuseColor.rgb * 0.80 + vec3(0.030, 0.034, 0.024));
   reflectedLight.indirectDiffuse = max(reflectedLight.indirectDiffuse, albMin * skyFill * 1.95 * tAO);
 }
-#endif`);
+#endif`)
+      .replace('#include <opaque_fragment>', `
+#ifndef HORIZON_CTRL
+if (uGrid > 0.0) {
+  // anti-aliased lines with screen-space width (fwidth): ~1 px minor, ~2.2 px major
+  vec2 pc = vTWorld.xz / 8.0;
+  vec2 fc = max(fwidth(pc), vec2(1e-5));
+  vec2 gc = abs(fract(pc - 0.5) - 0.5) / fc;
+  float minor = 1.0 - min(min(gc.x, gc.y), 1.0);
+  vec2 pm = vTWorld.xz / 64.0;
+  vec2 fm = max(fwidth(pm), vec2(1e-5));
+  vec2 gm = abs(fract(pm - 0.5) - 0.5) / fm;
+  float major = 1.0 - min(min(gm.x, gm.y) / 2.2, 1.0);
+  // cells smaller than a few pixels would turn into moiré: fade the 8 m lines out as the camera rises
+  float cellPx = 1.0 / max(fc.x, fc.y);
+  float minorFade = smoothstep(4.0, 10.0, cellPx);
+  float majorFade = smoothstep(4.0, 10.0, cellPx * 8.0); // a 64 m block is 8 cells
+  float a = max(minor * 0.26 * minorFade, major * 0.78 * majorFade) * uGrid;
+  a *= smoothstep(uWaterLevel - 0.4, uWaterLevel + 0.1, vTWorld.y); // dry land only
+  // brighter than the ground it crosses, relative to the local (HDR) light level
+  float lum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+  vec3 lineCol = vec3(0.93, 0.97, 1.0) * (lum * 1.9 + 0.035);
+  outgoingLight = mix(outgoingLight, lineCol, a);
+}
+#endif
+#include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => (horizon ? 'fable-terrain-horizon-v20' : 'fable-terrain-splat-v20');
+  mat.customProgramCacheKey = () => (horizon ? 'fable-terrain-horizon-v21' : 'fable-terrain-splat-v21');
   return mat;
 }

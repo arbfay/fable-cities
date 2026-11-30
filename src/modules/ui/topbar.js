@@ -158,11 +158,20 @@ export function createTopBar(hud) {
   const bellBtn = h('button.fc-ibtn.fc-bell', { 'aria-label': 'Notifications', onClick: () => hud.toasts.centre.toggle() }, svg(icon('bell')), bellBadge);
   tooltip.attach(bellBtn, () => ({ icon: 'bell', title: 'Notifications', key: 'N', desc: hud.toasts.unread ? `${hud.toasts.unread} unread. Milestones, budget reports and warnings collect here.` : 'Milestones, budget reports and warnings collect here.' }));
   hud.toasts.onChange(({ unread }) => { setText(bellBadge, unread > 9 ? '9+' : String(unread)); setClass(bellBtn, 'has-unread', unread > 0); });
+  // world grid overlay (terrain module): 8 m cells, heavier every 64 m
+  const terrainApi = () => (world.terrain && world.terrain.api) || null;
+  const gridBtn = h('button.fc-ibtn', { 'aria-label': 'Grid', 'aria-pressed': 'false', onClick: () => { const t = terrainApi(); if (t && t.toggleGrid) t.toggleGrid(); } }, svg(icon('grid')));
+  tooltip.attach(gridBtn, () => ({
+    icon: 'grid', title: 'Grid', key: 'G',
+    desc: 'Shows an 8 m grid on the ground (the size of a zoning cell), with a heavier line every 64 m. While it is on, road points snap to grid corners — hold Shift to place freely.',
+  }));
+  const syncGrid = () => { const on = !!(terrainApi() && terrainApi().gridVisible); gridBtn.classList.toggle('is-on', on); gridBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+  events.on('grid:changed', syncGrid);
   const settingsBtn = h('button.fc-ibtn', { 'aria-label': 'Settings', onClick: () => hud.settings.toggle() }, svg(icon('settings')));
   tooltip.attach(settingsBtn, { icon: 'settings', title: 'Settings', key: 'O', desc: 'Graphics quality, weather, time of day and interface options.' });
   const keysBtn = h('button.fc-ibtn', { 'aria-label': 'Keyboard shortcuts', onClick: () => hud.shortcuts.toggle() }, svg(icon('keyboard')));
   tooltip.attach(keysBtn, { icon: 'keyboard', title: 'Keyboard shortcuts', key: '?', desc: 'Everything you can do without touching the mouse.' });
-  const right = h('div.fc-panel.fc-top-right', moneyEl, h('div.fc-divider'), popEl, h('div.fc-divider'), happyEl, h('div.fc-divider'), bellBtn, settingsBtn, keysBtn);
+  const right = h('div.fc-panel.fc-top-right', moneyEl, h('div.fc-divider'), popEl, h('div.fc-divider'), happyEl, h('div.fc-divider'), gridBtn, bellBtn, settingsBtn, keysBtn);
 
   const el = h('div.fc-top', left, center, right);
   hud.root.appendChild(el);
@@ -233,5 +242,5 @@ export function createTopBar(hud) {
   refreshStats();
   refreshSpeedLabels();
   refreshTime();
-  return { el, refreshStats, refreshTime, refreshSpeedLabels, cityName, settingsBtn, keysBtn, bellBtn, speedEl, speedBtns };
+  return { el, refreshStats, refreshTime, refreshSpeedLabels, cityName, settingsBtn, keysBtn, bellBtn, gridBtn, speedEl, speedBtns };
 }
