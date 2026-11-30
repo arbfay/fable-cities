@@ -49,6 +49,7 @@ export async function init(ctx) {
     spawnBurst(n = 20) {
       if (!net.ready) return 0;
       const made = sim.spawn(Math.max(0, Math.min(maxVehicles, n | 0)), () => nearLane());
+      sim.ambient = true; // a scene asked for traffic: keep it even if the economy isn't populating the map (targetCounts)
       publish();
       return made;
     },
@@ -121,11 +122,14 @@ function targetCounts() {
     Math.max(Math.exp(-Math.pow((h - 17.6) / 3.6, 2)), Math.exp(-Math.pow((h - 12.5) / 3.4, 2)) * 0.85)
   );
   const night = h < 5.2 || h > 22.6 ? 0.42 : 1;
-  let v = Math.min(byNetwork, byCity) * density * rush * night;
+  // Ambient traffic: a scene that called spawnBurst (showcases, which don't run the economy) on a map
+  // with no counted population fills the network as before trips existed. A real city never gets here.
+  const ambient = sim.ambient && pop === 0 && jobs === 0;
+  let v = (ambient ? byNetwork * 0.92 : Math.min(byNetwork, byCity)) * density * rush * night;
   v = Math.max(0, Math.min(maxVehicles, Math.round(v)));
   const pedLen = net.pedTotal || 0;
   const byWalk = pedLen / 26;
-  let p = Math.min(byWalk, pop * 0.085 + jobs * 0.02) * density * (night * 0.7 + 0.3) * (0.55 + 0.45 * rush);
+  let p = (ambient ? byWalk * 0.80 : Math.min(byWalk, pop * 0.085 + jobs * 0.02)) * density * (night * 0.7 + 0.3) * (0.55 + 0.45 * rush);
   p = Math.max(0, Math.min(maxPeds, Math.round(p)));
   return { v, p };
 }

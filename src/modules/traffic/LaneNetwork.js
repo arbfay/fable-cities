@@ -183,6 +183,7 @@ export class LaneNetwork {
       if (!this.segLanes.has(el.segmentId)) this.segLanes.set(el.segmentId, []);
       this.segLanes.get(el.segmentId).push(li);
     }
+    this._buildComponents();
     this._buildJunctions(api);
     this._buildSpawnTable();
     this._buildPedestrians(graph);
@@ -367,11 +368,23 @@ export class LaneNetwork {
   }
 
   /**
-   * A* from lane element `startIdx` to lane element `goalIdx`.
-   * Returns an array of element indices (lanes and connectors), or null.
+   * Label every element with the id of its connected road network (`el.comp`, ignoring driving
+   * direction). Two lanes in different networks — e.g. a neighbourhood not yet joined to the rest of
+   * the city — can never be routed between, so trips check this before paying for an A* search.
    */
+  _buildComponents() {
+    const els = this.elements, n = els.length;
+    const parent = new Int32Array(n);
+    for (let i = 0; i < n; i++) parent[i] = i;
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    for (let i = 0; i < n; i++) for (const j of els[i].outs) { const a = find(i), b = find(j); if (a !== b) parent[a] = b; }
+    for (let i = 0; i < n; i++) els[i].comp = find(i);
+  }
+
   /**
-   * A* over elements, minimising travel time. `el.cong` (0…1, the measured congestion on the lane's road,
+   * A* from lane element `startIdx` to lane element `goalIdx`, minimising travel time.
+   * Returns an array of element indices (lanes and connectors), or null.
+   * `el.cong` (0…1, the measured congestion on the lane's road,
    * written by TrafficSim.writeSegmentLoads) makes a jammed road look up to 2.5× slower, so trips
    * spread onto alternatives — and a faster or wider road genuinely draws traffic off side streets.
    */

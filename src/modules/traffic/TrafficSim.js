@@ -29,6 +29,8 @@ const TRIP_MIX = [
   { until: 24.1, mix: [['shop', 'home', 0.45], ['home', 'shop', 0.30], ['work', 'home', 0.25]] },
 ];
 const TRIP_EXPAND = 6000; // A* budget for one trip (cross-town routes)
+const TRIP_ROUTES_PER_SPAWN = 4;  // A* searches one trip may try before giving up
+const TRIP_ROUTES_PER_FRAME = 40;  // and all trips together in one frame
 
 const A_MAX = 2.85, B_COMF = 3.30, S0 = 2.05, T_HEAD = 1.05, DEC_MAX = -7.6;
 const CLAIM_DIST = 30;
@@ -74,7 +76,9 @@ export class TrafficSim {
     this.avgSpeedRatio = 1;
     this._trip = null;           // cached trip endpoints (see _tripTables)
     this.tripStats = { started: 0, arrived: 0, noRoute: 0, noEndpoints: 0 };
+    this.ambient = false;        // set by spawnBurst: a scene wants traffic even without a populated city (showcases)
     this._astar = 16;
+    this._tripRoutes = TRIP_ROUTES_PER_FRAME;
   }
 
   onNetwork() {
@@ -112,11 +116,16 @@ export class TrafficSim {
   spawn(count, hint) {
     const net = this.net;
     if (!net.ready) return 0;
-    // a city: every vehicle is a trip between two of its buildings (no buildings → no traffic)
+    // a city: every vehicle is a trip between two of its buildings (no residents / jobs → no traffic).
+    // On a map with no city, only an explicit burst (`hint`, or `ambient` after one: showcases,
+    // debug) places cars, at random, so those scenes still show traffic.
     if (this.world && this.world.buildings && Array.isArray(this.world.buildings.list)) {
-      let made = 0;
-      for (let i = 0; i < count; i++) if (this._spawnTrip()) made++;
-      return made;
+      if (this.hasCity()) {
+        let made = 0;
+        for (let i = 0; i < count && this._tripRoutes > 0; i++) if (this._spawnTrip()) made++;
+        return made;
+      }
+      if (!hint && !this.ambient) return 0;
     }
     let made = 0;
     for (let i = 0; i < count; i++) {
@@ -176,13 +185,16 @@ export class TrafficSim {
       const lanes = lot && net.segLanes ? net.segLanes.get(lot.roadSegmentId) : null;
       if (!lanes || !lanes.length) continue;
       const e = { b, lot, lanes };
-      if (b.type && b.type.startsWith('res')) { if (b.residents > 0) T.home.push([e, b.residents]); }
-      else if (b.jobs > 0) {
-        T.work.push([e, b.jobs]);
-        if (b.type === 'com-low' || b.type === 'com-high') T.shop.push([e, b.jobs]);
+      const isRes = typeof b.type === 'string' && b.type.startsWith('res');
+      if (isRes) { if (b.residents > 0) T.home.push([e, b.residents]); }
+      else {
+        if (b.jobs > 0) {
+          T.work.push([e, b.jobs]);
+          if (b.type === 'com-low' || b.type === 'com-high') T.shop.push([e, b.jobs]);
+        }
+        // mixed-use towers house people above the shops
+        if (b.residents > 0) T.home.push([e, b.residents]);
       }
-      // mixed-use towers house people above the shops
-      if (!b.type.startsWith('res') && b.residents > 0) T.home.push([e, b.residents]);
     }
     for (const k of ['home', 'work', 'shop']) {
       let sum = 0;
@@ -191,6 +203,13 @@ export class TrafficSim {
     }
     this._trip = T;
     return T;
+  }
+
+  /** True when the map has somewhere to drive from and to (occupied homes plus jobs or shops). */
+  hasCity() {
+    if (!this.world || !this.world.buildings || !Array.isArray(this.world.buildings.list) || !this.net.ready) return false;
+    const T = this._tripTables();
+    return T.home.length > 0 && (T.work.length > 0 || T.shop.length > 0);
   }
 
   _pickEndpoint(list) {
@@ -212,7 +231,7 @@ export class TrafficSim {
 
   _spawnTrip() {
     const T = this._tripTables();
-    const h = (this.world.time ? this.world.time.hour : 12) + ((this.world.time && this.world.time.minute) || 0) / 60;
+    const h = this.world.time ? this.world.time.hour % 24 : 12; // fractional hour (minutes included)
     const band = TRIP_MIX.find((m) => h < m.until) || TRIP_MIX[TRIP_MIX.length - 1];
     const options = band.mix.filter(([f, to]) => T[f].length && T[to].length);
     if (!options.length) { this.tripStats.noEndpoints++; return false; }
@@ -222,6 +241,8 @@ export class TrafficSim {
     const from = this._pickEndpoint(T[pick[0]]);
     if (!from) return false;
     const starts = this._laneSpots(from);
+    const els = this.net.elements;
+    let searches = 0;
     for (let attempt = 0; attempt < 3; attempt++) {
       const to = this._pickEndpoint(T[pick[1]]);
       if (!to || to.b === from.b) continue;
@@ -229,7 +250,15 @@ export class TrafficSim {
       for (const st of starts) {
         for (const en of ends) {
           if (st.li === en.li && en.s <= st.s + 4) continue;
-          const path = st.li === en.li ? [st.li] : this.net.route(st.li, en.li, TRIP_EXPAND);
+          if (els[st.li].comp !== els[en.li].comp) continue; // separate road networks: no route exists
+          let path;
+          if (st.li === en.li) path = [st.li];
+          else {
+            if (this._tripRoutes <= 0) return false;                                   // out of searches this frame; retry next frame
+            if (searches >= TRIP_ROUTES_PER_SPAWN) { this.tripStats.noRoute++; return false; }
+            searches++; this._tripRoutes--;
+            path = this.net.route(st.li, en.li, TRIP_EXPAND);
+          }
           if (!path) continue;
           const el = this.net.elements[st.li];
           let id = this._pickType();
@@ -322,6 +351,7 @@ export class TrafficSim {
     this.frame++;
     this.time += dt;
     this._astar = 16;
+    this._tripRoutes = TRIP_ROUTES_PER_FRAME;
     net.updateSignals(dt);
     this._buildBuckets();
     for (const v of this.vehicles) this._intent(v);
