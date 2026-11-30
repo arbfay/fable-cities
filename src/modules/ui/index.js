@@ -154,6 +154,7 @@ export async function init(ctx) {
       }
       case 'Tab': if (hud.toolbar.openId || hud.toolbar.reopen()) hud.toolbar.cycleItem(e.shiftKey ? -1 : 1); else handled = false; break;
       case 'KeyH': hud.setHudVisible(!hud.visible); break;
+      case 'KeyG': { const t = world.terrain && world.terrain.api; if (t && t.toggleGrid) t.toggleGrid(); else handled = false; break; }
       case 'KeyO': hud.settings.toggle(); break;
       case 'KeyN': hud.toasts.centre.toggle(); break;
       case 'F1': hud.shortcuts.toggle(); break;

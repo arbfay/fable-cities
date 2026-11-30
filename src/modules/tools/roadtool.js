@@ -4,7 +4,7 @@
  *   LMB          place a node (chains: the end node becomes the next anchor)
  *   RMB / Esc    drop the last node, then the whole run
  *   C            toggle straight ⇄ curved (quadratic, 3 clicks: start · bend · end)
- *   Shift        suspend snapping
+ *   Shift        suspend snapping (incl. grid snapping while the grid is shown, G)
  *
  * Snapping order: existing junction node → point on an existing segment (creates a T) →
  * 45° guide ray from the anchor (also relative to the road the anchor sits on) → free.
@@ -129,6 +129,14 @@ export function createRoadTool(env) {
       if (s && s.segmentId != null && Math.hypot(s.x - gx, s.z - gz) < SNAP_SEG_R) {
         res.x = s.x; res.z = s.z; res.snap = { kind: 'segment', id: s.segmentId, t: s.t }; return res;
       }
+    }
+    // grid on: road points land on 8 m grid corners (existing roads and junctions still win)
+    const t = world.terrain && world.terrain.api;
+    if (t && t.gridVisible) {
+      const g = t.GRID_CELL || 8;
+      res.x = Math.round(gx / g) * g; res.z = Math.round(gz / g) * g;
+      res.snap = { kind: 'grid' };
+      return res;
     }
     if (!anchor) return res;
     const dx = gx - anchor.x, dz = gz - anchor.z;
