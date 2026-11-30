@@ -13,6 +13,7 @@
  */
 import { DEG2RAD } from '../../shared/math.js';
 import { hashString } from '../../shared/random.js';
+import { roadBuildCost } from '../../shared/roadPrices.js';
 import { debugPreview, debugPointer } from './index.js';
 
 const BLOCK = 80;
@@ -128,7 +129,7 @@ export async function showcase(ctx) {
   scenarios.all();
 
   // the HUD shows the road tool armed; the staged ghosts stay regardless of the active tool
-  events.emit('tool:select', 'road', { type: 'avenue', cost: 420, label: 'Four-Lane Avenue' });
+  events.emit('tool:select', 'road', { type: 'avenue', cost: roadBuildCost('avenue'), label: 'Four-Lane Avenue' });
 
   // ---------------- 6. camera presets
   const PR = window.__game.presets;

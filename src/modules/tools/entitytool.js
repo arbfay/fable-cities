@@ -7,9 +7,9 @@
 import { PAL } from './gfx.js';
 import { drawFootprint, drawCage, drawSelectionRing } from './shapes.js';
 import { footprintOf } from './picking.js';
+import { roadBuildCost } from '../../shared/roadPrices.js';
 
 const ROAD_LIFT = 0.22;  // road surfaces (kerb + sidewalk) sit above the conformed terrain
-const ROAD_COST = { local: 180, avenue: 420, highway: 900, path: 60 };
 const ROAD_LABEL = { local: 'Two-lane road', avenue: 'Four-lane avenue', highway: 'Highway', path: 'Pedestrian path' };
 const ZONE_LABEL = {
   'res-low': 'Low density residential', 'res-high': 'High density residential',
@@ -184,7 +184,7 @@ export function createBulldozeTool(env) {
     const opts = (world.tool && world.tool.options) || {};
     const rate = typeof opts.refund === 'number' ? opts.refund : 0.5;
     const e = hit.entity;
-    if (hit.kind === 'road') return Math.round((e.length || 0) * (ROAD_COST[e.type] || 180) * rate);
+    if (hit.kind === 'road') return Math.round((e.length || 0) * roadBuildCost(e.type) * rate);
     if (hit.kind === 'service') {
       const types = world.services && world.services.api && world.services.api.types;
       const d = types && types[e.type];

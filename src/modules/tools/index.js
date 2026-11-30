@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import { VectorLayer, FillLayer, Chip, PAL } from './gfx.js';
 import { createPicker } from './picking.js';
+import { roadBuildCost } from '../../shared/roadPrices.js';
 import { createRoadTool } from './roadtool.js';
 import { createZoneTool } from './zonetool.js';
 import { createServiceTool } from './servicetool.js';
@@ -29,7 +30,7 @@ import { createSelectTool, createBulldozeTool } from './entitytool.js';
 export const name = 'tools';
 
 const LIFT = 0.16;
-const KEY_TOOLS = { 1: { tool: 'road', options: { type: 'local', cost: 180 } }, 2: { tool: 'zone', options: { type: 'res-low' } }, 3: { tool: 'service', options: { type: 'police', cost: 50000 } }, 4: { tool: 'bulldoze', options: { refund: 0.5 } } };
+const KEY_TOOLS = { 1: { tool: 'road', options: { type: 'local', cost: roadBuildCost('local') } }, 2: { tool: 'zone', options: { type: 'res-low' } }, 3: { tool: 'service', options: { type: 'police', cost: 50000 } }, 4: { tool: 'bulldoze', options: { refund: 0.5 } } };
 
 let ctxRef = null;
 let group = null;

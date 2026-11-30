@@ -4,6 +4,7 @@
  * Service ids / costs mirror src/modules/simulation/services.js so `world.services.api.place(type, x, z)`
  * receives the same ids the HUD shows.
  */
+import { ROAD_BUILD_COST, ROAD_UPKEEP } from '../../shared/roadPrices.js';
 
 /** Cities: Skylines II style zone colour chips (light/dark density). */
 export const ZONE_COLORS = {
@@ -35,15 +36,15 @@ export const ZONE_SHORT = {
 };
 
 /**
- * `capacity` = vehicles per hour both directions (a reference figure for the player), `upkeep` = ₡ per
- * metre per week — these MUST match ROAD_COST in simulation/economy.js, which is what is charged.
+ * `capacity` = vehicles per hour both directions (a reference figure for the player). `cost` (₡/m to build)
+ * and `upkeep` (₡/m per week) come from shared/roadPrices.js, the table the tools and economy charge from.
  * `speed` matches ROAD_TYPES in roads/RoadTypes.js (what traffic drives at).
  */
 export const ROAD_TYPES = {
-  local: { label: 'Two-Lane Road', kind: 'Street', icon: 'road', color: '#d3dbe6', cost: 180, upkeep: 0.30, capacity: 1200, width: 12, lanes: 2, speed: 50, desc: 'Standard street with sidewalks and street lights. Backbone of any neighbourhood.' },
-  avenue: { label: 'Four-Lane Avenue', kind: 'Avenue', icon: 'avenue', color: '#8fd0ff', cost: 420, upkeep: 0.64, capacity: 2800, width: 24, lanes: 4, speed: 60, desc: 'Divided avenue with a planted median. Faster and wider, so commuters route along it and it carries heavy traffic without jamming.' },
-  highway: { label: 'Highway', kind: 'Highway', icon: 'highway', color: '#ffb35c', cost: 900, upkeep: 1.01, capacity: 6000, width: 32, lanes: 6, speed: 110, desc: 'High-speed, no pedestrians, no zoning. Links distant districts so cross-town commuters stay off local streets.' },
-  path: { label: 'Pedestrian Path', kind: 'Footpath', icon: 'path', color: '#9fe38f', cost: 60, upkeep: 0.07, capacity: 0, width: 3, lanes: 0, speed: 5, desc: 'Paved walkway for pedestrians. Cheap to build and maintain; no cars.' },
+  local: { label: 'Two-Lane Road', kind: 'Street', icon: 'road', color: '#d3dbe6', cost: ROAD_BUILD_COST.local, upkeep: ROAD_UPKEEP.local, capacity: 1200, width: 12, lanes: 2, speed: 50, desc: 'Standard street with sidewalks and street lights. Backbone of any neighbourhood.' },
+  avenue: { label: 'Four-Lane Avenue', kind: 'Avenue', icon: 'avenue', color: '#8fd0ff', cost: ROAD_BUILD_COST.avenue, upkeep: ROAD_UPKEEP.avenue, capacity: 2800, width: 24, lanes: 4, speed: 60, desc: 'Divided avenue with a planted median. Faster and wider, so commuters route along it and it carries heavy traffic without jamming.' },
+  highway: { label: 'Highway', kind: 'Highway', icon: 'highway', color: '#ffb35c', cost: ROAD_BUILD_COST.highway, upkeep: ROAD_UPKEEP.highway, capacity: 6000, width: 32, lanes: 6, speed: 110, desc: 'High-speed, no pedestrians, no zoning. Links distant districts so cross-town commuters stay off local streets.' },
+  path: { label: 'Pedestrian Path', kind: 'Footpath', icon: 'path', color: '#9fe38f', cost: ROAD_BUILD_COST.path, upkeep: ROAD_UPKEEP.path, capacity: 0, width: 3, lanes: 0, speed: 5, desc: 'Paved walkway for pedestrians. Cheap to build and maintain; no cars.' },
 };
 
 /** Ids, costs and upkeep match simulation/services.js SERVICE_TYPES. */

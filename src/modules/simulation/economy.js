@@ -22,6 +22,7 @@
 import { clamp, clamp01, lerp, damp } from '../../shared/math.js';
 import { SERVICE_IDS, UTILITY_IDS } from './services.js';
 import { MONTHS } from './clock.js';
+import { roadUpkeep } from '../../shared/roadPrices.js';
 
 export const ZONE_CLASSES = ['residential', 'commercial', 'industrial', 'office'];
 
@@ -55,8 +56,6 @@ const TAX_BASE = { residential: 19.1, commercial: 45.5, industrial: 38.1, office
 // more productive businesses — and the one level-up reward that industry gets whatever its job count
 export const LEVEL_TAX_BONUS = 0.05;
 const levelTaxFactor = (level) => 1 + LEVEL_TAX_BONUS * (Math.max(1, Math.min(5, level || 1)) - 1);
-// road maintenance per metre per week
-const ROAD_COST = { local: 0.30, avenue: 0.64, highway: 1.01, path: 0.07, default: 0.30 };
 const ADMIN_COST = 550; // city hall & administration per week
 const HOURS_PER_WEEK = 24 * 7;
 const WORKING_SHARE = 0.62; // share of residents in the labour force
@@ -453,7 +452,7 @@ export class Economy {
     };
     let roadCost = 0;
     const segs = this.world.roads.segments;
-    if (segs && segs.size) for (const s of segs.values()) roadCost += (s.length || 0) * (ROAD_COST[s.type] ?? ROAD_COST.default);
+    if (segs && segs.size) for (const s of segs.values()) roadCost += (s.length || 0) * roadUpkeep(s.type); // ₡/m/week, shared/roadPrices.js
     this._roadCost = roadCost;
     this._serviceCost = this.services.weeklyUpkeep();
     const income = this._taxes.residential + this._taxes.commercial + this._taxes.industrial + this._taxes.office;
