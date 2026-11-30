@@ -176,6 +176,14 @@ export class LaneNetwork {
       }
     }
 
+    // road segment → its vehicle lanes, so a building can find the lane in front of it (trip ends)
+    this.segLanes = new Map();
+    for (const li of this.laneElems) {
+      const el = this.elements[li];
+      if (!this.segLanes.has(el.segmentId)) this.segLanes.set(el.segmentId, []);
+      this.segLanes.get(el.segmentId).push(li);
+    }
+    this._buildComponents();
     this._buildJunctions(api);
     this._buildSpawnTable();
     this._buildPedestrians(graph);
@@ -360,8 +368,25 @@ export class LaneNetwork {
   }
 
   /**
-   * A* from lane element `startIdx` to lane element `goalIdx`.
+   * Label every element with the id of its connected road network (`el.comp`, ignoring driving
+   * direction). Two lanes in different networks — e.g. a neighbourhood not yet joined to the rest of
+   * the city — can never be routed between, so trips check this before paying for an A* search.
+   */
+  _buildComponents() {
+    const els = this.elements, n = els.length;
+    const parent = new Int32Array(n);
+    for (let i = 0; i < n; i++) parent[i] = i;
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    for (let i = 0; i < n; i++) for (const j of els[i].outs) { const a = find(i), b = find(j); if (a !== b) parent[a] = b; }
+    for (let i = 0; i < n; i++) els[i].comp = find(i);
+  }
+
+  /**
+   * A* from lane element `startIdx` to lane element `goalIdx`, minimising travel time.
    * Returns an array of element indices (lanes and connectors), or null.
+   * `el.cong` (0…1, the measured congestion on the lane's road,
+   * written by TrafficSim.writeSegmentLoads) makes a jammed road look up to 2.5× slower, so trips
+   * spread onto alternatives — and a faster or wider road genuinely draws traffic off side streets.
    */
   route(startIdx, goalIdx, maxExpand = 900) {
     if (startIdx === goalIdx) return [startIdx];
@@ -370,7 +395,7 @@ export class LaneNetwork {
     const epoch = ++this._epoch;
     const open = this._open; open.a.length = 0;
     const goal = els[goalIdx];
-    const inv = 1 / 22;
+    const inv = 1 / 30.6; // fastest road (110 km/h): keeps the estimate optimistic, so motorways are used
     const h = (el) => Math.hypot(el.ex - goal.sx, el.ez - goal.sz) * inv;
     g[startIdx] = 0; from[startIdx] = -1; stamp[startIdx] = epoch;
     open.push(startIdx, h(els[startIdx]));
@@ -384,7 +409,7 @@ export class LaneNetwork {
       if (top.f - h(els[cur]) > curG + 1e-3) continue;
       for (const nx of els[cur].outs) {
         const el = els[nx];
-        const cost = el.poly.len / Math.max(3, el.speed) + (el.kind === 1 ? 1.2 + el.turn * 0.9 : 0);
+        const cost = (el.poly.len / Math.max(3, el.speed)) * (1 + 1.5 * (el.cong || 0)) + (el.kind === 1 ? 1.2 + el.turn * 0.9 : 0);
         const ng = curG + cost;
         if (stamp[nx] === epoch && g[nx] <= ng) continue;
         stamp[nx] = epoch; g[nx] = ng; from[nx] = cur;

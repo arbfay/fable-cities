@@ -12,8 +12,8 @@
  * hot edges, a dashed centre line, direction chevrons, a length/cost chip and an angle read-out.
  */
 import { PAL, arc } from './gfx.js';
+import { roadBuildCost } from '../../shared/roadPrices.js';
 
-const COST_PER_M = { local: 180, avenue: 420, highway: 900, path: 60 };
 const SNAP_NODE_R = 13;
 const SNAP_SEG_R = 9;
 const ANGLE_SNAP = Math.PI / 4;
@@ -39,11 +39,7 @@ export function createRoadTool(env) {
     const rec = api && api.types && api.types[t];
     return (rec && rec.width) || 12;
   };
-  const costPerM = (t) => {
-    const o = world.tool && world.tool.options;
-    if (o && o.type === t && typeof o.cost === 'number' && o.cost > 0) return o.cost;
-    return COST_PER_M[t] || 180;
-  };
+  const costPerM = (t) => roadBuildCost(t); // one price table (shared/roadPrices.js), never a stale tool option
 
   // ---------------------------------------------------------------- geometry
   /** Sample the pending curve (start → … → cursor) into dense world points. */
